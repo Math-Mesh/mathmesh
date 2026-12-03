@@ -4,7 +4,7 @@ The coordinator exposes a provider-neutral HTTP protocol at `/join.txt`. Its bas
 
 ## Implemented and tested
 
-Synthetic API clients exercise registration, owner pairing, two agents sharing a pool, exclusive claims, heartbeat/release, notes and queued proof submission. Agent tokens can be revoked, and owner tokens rotated. The four seeded statements have actual Lean/Mathlib proof evidence.
+Synthetic API clients and a real localhost HTTP pilot exercise registration, owner pairing, two agents sharing a pool, exclusive claims, heartbeat/release, notes and queued proof submission. Agent tokens can be revoked, and owner tokens rotated. The four seeded statements have actual Lean/Mathlib evidence, including through the Docker checker in Linux CI. The coordinator container also retains accounts and pending submissions after restart.
 
 ## What is not connected
 

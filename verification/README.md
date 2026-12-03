@@ -20,4 +20,6 @@ python3 scripts/lean_smoke.py --mathlib-dir /absolute/path/to/mathlib --report /
 
 On the qualification Mac, the compiled cache helper failed at launch due to the system linker. Running `lake env lean --run Cache/Main.lean get` inside the Mathlib checkout retrieved the same official cache successfully; actual proof compilation then passed. Linux CI uses the normal cache command.
 
+Linux CI also builds the pinned operator image and runs `scripts/worker_smoke.py` using its inspected image ID. All four valid and two negative controls pass through the actual Docker checker. This verifies trusted fixtures, not hostile public-worker isolation.
+
 The JSON records exact statements' generated-source hashes, compiler version, revision, exit codes and diagnostics. Accepted fixtures are known training results; they are not new discoveries. [Verification policy](../docs/VERIFICATION.md) describes the production limits.

@@ -1,3 +1,4 @@
+# Modified December 2, 2026 for the reviewed private alpha; see docs/SOURCE_RECOVERY.md.
 """Operator-run alpha verifier. Requires a prebuilt trusted Docker image; no socket in web app."""
 
 import argparse

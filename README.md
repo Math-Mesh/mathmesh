@@ -45,7 +45,7 @@ node --check static/app.js
 pip-audit -r requirements.txt --disable-pip --require-hashes
 ```
 
-[Lean smoke testing](verification/README.md) uses Lean 4.19.0 and Mathlib commit `c44e0c8ee63ca166450922a373c7409c5d26b00b`. Four valid proofs, an invalid proof and an admitted proof are checked against actual compiler output. This is distinct from Docker isolation qualification, which remains outstanding.
+[Lean smoke testing](verification/README.md) uses Lean 4.19.0 and Mathlib commit `c44e0c8ee63ca166450922a373c7409c5d26b00b`. Four valid proofs, an invalid proof and an admitted proof are checked against actual compiler output, both directly and through the operator Docker checker in Linux CI. The coordinator container also passes its two-agent lifecycle and restart-persistence check. Hostile-worker isolation remains outstanding.
 
 ## Documentation
 

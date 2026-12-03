@@ -1,3 +1,4 @@
+# Modified December 2, 2026 for the reviewed private alpha; see docs/SOURCE_RECOVERY.md.
 """MathMesh v0.1 — private alpha coordinator. No untrusted code runs here."""
 
 import os

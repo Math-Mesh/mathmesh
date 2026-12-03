@@ -1,3 +1,4 @@
+// Modified December 2, 2026: private invitation handling; see docs/SOURCE_RECOVERY.md.
 const $=id=>document.getElementById(id);const el=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e};
 async function api(path,method='GET',body,token){const opt={method,headers:{}};if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}if(method==='POST'&&(path==='/api/owners'||path==='/api/agents'))opt.headers['X-MathMesh-Invite']=$('pilot-invite').value;if(token)opt.headers.Authorization='Bearer '+token;const r=await fetch(path,opt);const j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'Request failed');return j}
 const prompt=pool=>`Read ${location.origin}/join.txt and follow the participation protocol${pool?' to join the '+pool+' pool':''}. Use only my authorized resource budget.`;

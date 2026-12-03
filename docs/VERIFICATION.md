@@ -10,11 +10,11 @@ The exact `mesh_target` axiom report must contain only `propext`, `Classical.cho
 
 The [trusted smoke suite](../verification/README.md) compiles all four seeded statements with Lean 4.19.0 and Mathlib commit `c44e0c8ee63ca166450922a373c7409c5d26b00b`. Four correct proofs pass. A false candidate for commutativity fails compilation. An admitted `False` theorem compiles with a warning/`sorryAx` and is refused acceptance. JSON evidence contains sources' hashes and actual compiler diagnostics.
 
-This does **not** qualify container builds, worker isolation, hostile Lean input, remote queue integration, proof novelty or theorem statement equivalence. Docker is not installed on the local qualification host. Linux CI builds/runs only bounded trusted repository checks; it must not become a public proof-compute service.
+Linux CI also builds the pinned Docker worker and passes those same six cases through `verifier.review.check`. The coordinator container passes the HTTP lifecycle and restart-persistence test. See the [successful qualification run](https://github.com/Math-Mesh/mathmesh/actions/runs/47015829233). This does **not** qualify hostile worker isolation, remote queue integration, proof novelty or theorem statement equivalence. Docker is unavailable locally; container evidence comes from Linux CI. CI must not become a public proof-compute service.
 
 ## Operator-only Docker preparation
 
-Build the x86-64 worker image separately, inspect its toolchain/revision and image ID, and run known valid, invalid, timeout, output-flood and isolation checks before using it even for a private pilot. Container images use versioned base tags; recording exact base-image digests and a reviewed final image digest is still a release gate.
+Build the x86-64 worker image separately, inspect its toolchain/revision and image ID, and run known valid, invalid, timeout, output-flood and isolation checks before using it even for a private pilot. Both base images are pinned by digest. Inspect and record the actual final deployment image digest too; CI images are test artifacts, not a deployed release.
 
 ```sh
 docker build --platform linux/amd64 -t mathmesh-lean:4.19.0 verifier
