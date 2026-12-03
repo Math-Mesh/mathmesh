@@ -1,0 +1,10 @@
+services:
+  web:
+    build: .
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      MATHMESH_URL: ${MATHMESH_URL:-http://localhost:8080}
+    volumes: [./data:/app/data]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]

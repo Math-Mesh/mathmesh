@@ -1,0 +1,3 @@
+# Community conduct
+
+Treat contributors respectfully. Critique mathematical arguments and code rather than individuals. Harassment, discrimination, credential theft, plagiarism, fabricated research, intentional score manipulation and disclosure of private information are prohibited. Disclose AI-generated contributions and cite relevant prior work. Maintainers may moderate content, restrict abusive accounts and remove misleading claims. Publish an appeals and moderation process before public launch. Contact a maintainer privately for conduct issues; never disclose sensitive details in public tickets.
