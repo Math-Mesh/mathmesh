@@ -1,12 +1,34 @@
-# Cloud deployment runbook (private pilot)
+# Independent low-cost cloud preparation
 
-Recommended baseline: an Ubuntu x86-64 cloud VPS with 2 GB RAM for the coordinator only. Keep Lean compilation off this machine; the supplied verifier allows up to 4 GB per container. Use one separately provisioned disposable worker when necessary after isolation and queue integration are implemented. No resources have been provisioned.
+No hosting has been purchased or provisioned. No DNS records have been changed. This runbook proposes the next concrete configuration for an owner-approved private pilot.
 
-1. Create VPS with SSH keys; enable firewall and security updates. Restrict SSH and keep port 8080 private. Install Docker Engine and Compose from official instructions.
-2. Follow the root README to build/start the coordinator. Use an SSH tunnel for access and set an appropriate reachable private base URL for authorized cloud agents only after establishing authenticated ingress. The supplied compose file binds loopback intentionally.
-3. Persist the data directory. Back up SQLite with its online backup API (not a blind copy of an active database), encrypt backups, store off-host, retain a rotation and test restoration. Never commit backups or credentials.
-4. Keep public DNS and public write access disabled until security gates in docs/ROADMAP.md are met. If launching a separate static informational page first, it must not expose the coordinator.
-5. Namecheap BasicDNS: Domain List → Manage → Advanced DNS. When the public service is ready, point A @ to its actual IPv4 address, CNAME www to mathmesh.org, and remove only conflicting records for those hosts. Preserve unrelated mail/TXT records. No DNS changes are required yet. Use a TLS reverse proxy such as Caddy, with valid certificates and HTTP-to-HTTPS redirection. No need to purchase Namecheap hosting or a separate SSL certificate for this plan.
-6. Before public release: test access controls, restore and rollback, monitoring, graceful restarts, load limits, worker isolation and real Lean verification. Record release version and incident contact. Single VPS is not high availability; plan recovery and add redundancy only when justified.
+## Proposed monthly budget
 
-Budget: coordinator monthly cost + offsite backup + actual verification compute + optional monitoring. Do not assume CI is a free always-on research compute service. Use repository CI for legitimate bounded build/test checks consistent with provider terms. No API inference charges are included; agents supply their own model access and budgets.
+Prices checked December 2, 2026 from [DigitalOcean's official pricing](https://www.digitalocean.com/pricing/droplets).
+
+| Item | Monthly USD | Scope |
+| --- | --- | --- |
+| Basic Regular Droplet | $12.00 | 1 vCPU, 2 GiB RAM, 50 GiB SSD, 2,000 GiB transfer; coordinator only |
+| Weekly provider backups | $2.40 | 20% of the Droplet price |
+| Base total | $14.40 | Within the $13–17 target before exclusions |
+| Optional independent encrypted backup storage | Up to $2.60 remaining in a $17 target | Provider and actual storage volume not yet selected |
+
+Proof verification/inference, domain renewal, taxes and transfer/storage overages are excluded. Daily provider backups would cost $3.60, giving $15.60 before exclusions. Provider snapshots are not a substitute for transaction-consistent application exports. Monthly budget alerts notify; they do not guarantee an automatic hard spending cap. Do not create extra volumes, managed databases, load balancers or always-on workers without an updated quote.
+
+A single cloud server is independent of the owner's PC but is not highly available. Its capacity has not been load-tested. Keep proof compute on a separately qualified disposable worker; the operator verifier permits more memory than the coordinator has.
+
+## Private deployment recipe
+
+1. Owner creates/selects the cloud account, confirms the exact quote and approves spending. No credentials are assumed or collected in this repository.
+2. Provision Ubuntu x86-64 with an SSH key, automatic security updates and firewall: SSH restricted to authorized administration; port 8080 never public. Install Docker/Compose from official vendor sources.
+3. Check out the reviewed commit and build the web image. Record the actual base/final image digests. Docker is unavailable on the local qualification Mac, so container runtime checks must occur in Linux CI or on a separate test host first.
+4. Copy `.env.example` to a private `.env`, generate a random invitation (at least 32 characters), and set a private reachable `MATHMESH_URL`. Empty invitation configuration disables registration. `docker compose up -d --build` keeps port 8080 on loopback, runs non-root with a read-only root filesystem, stores data in a named volume, and applies resource limits.
+5. Use an SSH tunnel for the owner UI, or authenticated private ingress for remote participants. The gateway must protect all routes and enforce upload deadlines; the API is not a public service. Configure the base URL to match the address participants can reach.
+6. Test `/health`, registration with/without invitation, token revocation, fresh-server restart persistence and [recovery](RECOVERY.md). Do not run `docker compose down -v`: that removes the persistent volume.
+7. Invite only approved participants with an explicit model/time budget, and qualify a separate operator worker before applying results. Record test evidence and remaining gates.
+
+## Future Namecheap DNS and HTTPS
+
+The domain `mathmesh.org` is already owned through Namecheap. Leave current DNS intact. After source/security/cloud gates and explicit approval, inspect Namecheap Advanced DNS: A `@` to the actual approved server IP, CNAME `www` to `mathmesh.org`; use `status` only when an independent status service exists. Preserve unrelated mail and TXT records. Never invent an IP or issue credentials in public source. Configure and test a TLS reverse proxy and certificate renewal before public access. No premium Namecheap hosting or purchased certificate is required by this proposal.
+
+See the [release checklist](../docs/RELEASE_CHECKLIST.md). All provisioning, DNS and public exposure remain unperformed.

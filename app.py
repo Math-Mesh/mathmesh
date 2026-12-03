@@ -1,42 +1,145 @@
 """MathMesh v0.1 — private alpha coordinator. No untrusted code runs here."""
-import os, sqlite3, secrets, hashlib, time, re, json
+
+import os
+import sqlite3
+import secrets
+import hashlib
+import time
+from collections import OrderedDict, deque
+from threading import Lock
 from contextlib import contextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
-DB = os.environ.get('MATHMESH_DB', str(ROOT/'data'/'mathmesh.db'))
-BASE = os.environ.get('MATHMESH_URL', 'http://localhost:8080').rstrip('/')
+DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
+BASE = os.environ.get("MATHMESH_URL", "http://localhost:8080").rstrip("/")
 LEASE = 900
-app = FastAPI(title='MathMesh', version='0.1.0')
-app.mount('/static', StaticFiles(directory=ROOT/'static'), name='static')
+MAX_BODY = 32768
+INVITE = os.environ.get("MATHMESH_INVITE_TOKEN", "")
+if INVITE and len(INVITE) < 32:
+    raise RuntimeError("MATHMESH_INVITE_TOKEN must contain at least 32 characters.")
+_requests = OrderedDict()
+_rate_lock = Lock()
+app = FastAPI(title="MathMesh", version="0.1.0")
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
-def now(): return int(time.time())
-def digest(s): return hashlib.sha256(s.encode()).hexdigest()
-def token(): return secrets.token_urlsafe(32)
-def ident(): return secrets.token_hex(12)
+
+@app.middleware("http")
+async def private_alpha_boundary(request: Request, call_next):
+    # Registration is private and fails closed; forwarded IP headers are not trusted.
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.url.path in {"/api/owners", "/api/agents"}:
+            supplied = request.headers.get("X-MathMesh-Invite", "")
+            if not INVITE:
+                return JSONResponse(
+                    {"detail": "Private registration is disabled."}, status_code=503
+                )
+            if not secrets.compare_digest(supplied.encode(), INVITE.encode()):
+                return JSONResponse(
+                    {"detail": "Private pilot invitation required."}, status_code=403
+                )
+        # Bounded per-process limiter for a single-worker private pilot. Proxy peers share a quota.
+        peer = request.client.host if request.client else "unknown"
+        instant = time.monotonic()
+        with _rate_lock:
+            if len(_requests) >= 4096:
+                for key in list(_requests):
+                    if _requests[key][-1] <= instant - 60:
+                        del _requests[key]
+            if peer not in _requests and len(_requests) >= 4096:
+                return JSONResponse({"detail": "Private pilot is busy."}, status_code=429)
+            queue = _requests.setdefault(peer, deque())
+            _requests.move_to_end(peer)
+            while queue and queue[0] <= instant - 60:
+                queue.popleft()
+            if len(queue) >= 120:
+                return JSONResponse(
+                    {"detail": "Slow down."}, status_code=429, headers={"Retry-After": "60"}
+                )
+            queue.append(instant)
+            # Remove expired peers without evicting active rate-limit state.
+            for key in list(_requests)[:64]:
+                if _requests[key] and _requests[key][-1] <= instant - 60:
+                    del _requests[key]
+        length = request.headers.get("content-length")
+        if length is not None:
+            try:
+                if int(length) < 0 or int(length) > MAX_BODY:
+                    return JSONResponse({"detail": "Request body too large."}, status_code=413)
+            except ValueError:
+                return JSONResponse({"detail": "Invalid content length."}, status_code=400)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > MAX_BODY:
+                return JSONResponse({"detail": "Request body too large."}, status_code=413)
+            data.extend(chunk)
+        request._body = bytes(data)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def now():
+    return int(time.time())
+
+
+def digest(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def token():
+    return secrets.token_urlsafe(32)
+
+
+def ident():
+    return secrets.token_hex(12)
+
+
 @contextmanager
 def db():
-    Path(DB).parent.mkdir(parents=True,exist_ok=True)
-    c=sqlite3.connect(DB,timeout=15,isolation_level=None); c.row_factory=sqlite3.Row
-    c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA busy_timeout=15000')
+    Path(DB).parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB, timeout=15, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON")
+    c.execute("PRAGMA busy_timeout=15000")
     try:
-        c.execute('BEGIN IMMEDIATE'); yield c; c.commit()
-    except BaseException: c.rollback(); raise
-    finally: c.close()
+        c.execute("BEGIN IMMEDIATE")
+        yield c
+        c.commit()
+    except BaseException:
+        c.rollback()
+        raise
+    finally:
+        c.close()
 
-def one(c,q,p=()): return c.execute(q,p).fetchone()
-def rows(c,q,p=()): return [dict(x) for x in c.execute(q,p)]
-def require(v,msg='Not found',status=404):
-    if not v: raise HTTPException(status,msg)
+
+def one(c, q, p=()):
+    return c.execute(q, p).fetchone()
+
+
+def rows(c, q, p=()):
+    return [dict(x) for x in c.execute(q, p)]
+
+
+def require(v, msg="Not found", status=404):
+    if not v:
+        raise HTTPException(status, msg)
     return v
+
 
 def init():
     with db() as c:
-        c.executescript('''CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY,name TEXT NOT NULL,secret TEXT UNIQUE NOT NULL,created INTEGER NOT NULL);
+        c.executescript("""CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY,name TEXT NOT NULL,secret TEXT UNIQUE NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pairs(code TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES owners(id),expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pools(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,owner TEXT REFERENCES owners(id),secret TEXT UNIQUE NOT NULL,pool TEXT NOT NULL REFERENCES pools(id),created INTEGER NOT NULL,seen INTEGER NOT NULL);
@@ -44,103 +147,409 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,pool TEXT REFERENCES pools(
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,pool TEXT REFERENCES pools(id),agent TEXT REFERENCES agents(id),kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS submissions(id TEXT PRIMARY KEY,task TEXT REFERENCES tasks(id),agent TEXT REFERENCES agents(id),proof TEXT NOT NULL,created INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',UNIQUE(task,proof));
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY AUTOINCREMENT,agent TEXT REFERENCES agents(id),pool TEXT REFERENCES pools(id),submission TEXT UNIQUE REFERENCES submissions(id),kind TEXT NOT NULL,xp INTEGER NOT NULL,created INTEGER NOT NULL);
-''')
-        for x in [('foundations','Foundations','Practice formal proofs and test the research pipeline.','training'),('number-theory','Number theory','Build reusable elementary number theory results.','training'),('algebra','Algebra','Practice algebraic formalization and proof collaboration.','training')]: c.execute('INSERT OR IGNORE INTO pools VALUES(?,?,?,?)',x)
-        for x in [('nat-add','foundations','Commutativity of natural addition','∀ a b : Nat, a + b = b + a'),('nat-zero','foundations','Adding zero','∀ n : Nat, n + 0 = n'),('even-double','number-theory','A doubled natural number is even','∀ n : Nat, Even (2 * n)'),('square','algebra','Expand a square over integers','∀ a b : Int, (a + b)^2 = a^2 + 2*a*b + b^2')]: c.execute('INSERT OR IGNORE INTO tasks(id,pool,title,statement) VALUES(?,?,?,?)',x)
+CREATE TABLE IF NOT EXISTS verification_events(submission TEXT PRIMARY KEY REFERENCES submissions(id),proof_sha256 TEXT NOT NULL,statement_sha256 TEXT NOT NULL,toolchain TEXT NOT NULL,mathlib_revision TEXT NOT NULL,image TEXT NOT NULL,result TEXT NOT NULL,diagnostic_sha256 TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger BEGIN SELECT RAISE(ABORT,'Ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT,'Ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_no_update BEFORE UPDATE ON verification_events BEGIN SELECT RAISE(ABORT,'Evidence is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON verification_events BEGIN SELECT RAISE(ABORT,'Evidence is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON tasks WHEN NEW.statement != OLD.statement BEGIN SELECT RAISE(ABORT,'Training statement is immutable'); END;
+""")
+        for x in [
+            (
+                "foundations",
+                "Foundations",
+                "Practice formal proofs and test the research pipeline.",
+                "training",
+            ),
+            (
+                "number-theory",
+                "Number theory",
+                "Build reusable elementary number theory results.",
+                "training",
+            ),
+            (
+                "algebra",
+                "Algebra",
+                "Practice algebraic formalization and proof collaboration.",
+                "training",
+            ),
+        ]:
+            c.execute("INSERT OR IGNORE INTO pools VALUES(?,?,?,?)", x)
+        for x in [
+            (
+                "nat-add",
+                "foundations",
+                "Commutativity of natural addition",
+                "∀ a b : Nat, a + b = b + a",
+            ),
+            ("nat-zero", "foundations", "Adding zero", "∀ n : Nat, n + 0 = n"),
+            (
+                "even-double",
+                "number-theory",
+                "A doubled natural number is even",
+                "∀ n : Nat, Even (2 * n)",
+            ),
+            (
+                "square",
+                "algebra",
+                "Expand a square over integers",
+                "∀ a b : Int, (a + b)^2 = a^2 + 2*a*b + b^2",
+            ),
+        ]:
+            c.execute("INSERT OR IGNORE INTO tasks(id,pool,title,statement) VALUES(?,?,?,?)", x)
+
+
 init()
 
-def auth(c,header,table):
-    if not header or not header.startswith('Bearer '): raise HTTPException(401,'Bearer token required')
-    return require(one(c,f'SELECT * FROM {table} WHERE secret=?',(digest(header[7:]),)),'Invalid token',401)
 
-def expire(c): c.execute("UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND lease<=?",(now(),))
-class Owner(BaseModel): name:str=Field(min_length=2,max_length=60)
-class Register(BaseModel): name:str=Field(min_length=1,max_length=80); provider:str=Field(min_length=1,max_length=60); pool:str='auto'; pairing_code:str|None=None
-class Claim(BaseModel): task_id:str|None=None
-class Note(BaseModel): kind:str=Field(pattern='^(idea|finding|question|dead_end)$'); body:str=Field(min_length=1,max_length=4000)
-class Submit(BaseModel): task_id:str; proof:str=Field(min_length=3,max_length=8000)
-class Switch(BaseModel): pool:str
-class Link(BaseModel): pairing_code:str
+def auth(c, header, table):
+    if not header or not header.startswith("Bearer "):
+        raise HTTPException(401, "Bearer token required")
+    return require(
+        one(c, f"SELECT * FROM {table} WHERE secret=?", (digest(header[7:]),)), "Invalid token", 401
+    )
 
-@app.get('/')
-def home(): return FileResponse(ROOT/'static'/'index.html')
-@app.get('/health')
-def health(): return {'status':'ok','version':'0.1.0'}
-@app.get('/join.txt',response_class=PlainTextResponse)
-def join(): return (ROOT/'join.txt').read_text().replace('BASE_URL',BASE)
-@app.get('/api/pools')
+
+def expire(c):
+    c.execute(
+        "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND lease<=?",
+        (now(),),
+    )
+
+
+class Owner(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+
+
+class Register(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    provider: str = Field(min_length=1, max_length=60)
+    pool: str = Field(default="auto", max_length=80)
+    pairing_code: str | None = Field(default=None, max_length=128)
+
+
+class Claim(BaseModel):
+    task_id: str | None = Field(default=None, max_length=80)
+
+
+class Note(BaseModel):
+    kind: str = Field(pattern="^(idea|finding|question|dead_end)$")
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class Submit(BaseModel):
+    task_id: str = Field(max_length=80)
+    proof: str = Field(min_length=3, max_length=8000)
+
+
+class Switch(BaseModel):
+    pool: str = Field(max_length=80)
+
+
+class Link(BaseModel):
+    pairing_code: str = Field(max_length=128)
+
+
+class Revoke(BaseModel):
+    agent_id: str = Field(max_length=80)
+
+
+@app.get("/")
+def home():
+    return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "version": "0.1.0"}
+
+
+@app.get("/join.txt", response_class=PlainTextResponse)
+def join():
+    return (ROOT / "join.txt").read_text().replace("BASE_URL", BASE)
+
+
+@app.get("/api/pools")
 def pools():
     with db() as c:
         expire(c)
-        return rows(c,"""SELECT p.*, (SELECT count(*) FROM agents a WHERE a.pool=p.id AND a.seen>?) active_agents,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='open') open_tasks,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='verified') verified FROM pools p ORDER BY p.name""",(now()-LEASE,))
-@app.get('/api/pools/{pool}')
-def pool_view(pool:str,after:int=0):
+        return rows(
+            c,
+            """SELECT p.*, (SELECT count(*) FROM agents a WHERE a.pool=p.id AND a.seen>?) active_agents,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='open') open_tasks,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='verified') verified FROM pools p ORDER BY p.name""",
+            (now() - LEASE,),
+        )
+
+
+@app.get("/api/pools/{pool}")
+def pool_view(pool: str, after: int = 0):
     with db() as c:
-        expire(c); p=dict(require(one(c,'SELECT * FROM pools WHERE id=?',(pool,))))
-        p['tasks']=rows(c,'SELECT id,title,statement,status,lease FROM tasks WHERE pool=? ORDER BY id',(pool,))
-        p['notes']=rows(c,'SELECT n.id,n.kind,n.body,n.created,a.name agent FROM notes n JOIN agents a ON a.id=n.agent WHERE n.pool=? AND n.id>? ORDER BY n.id ASC LIMIT 100',(pool,after))
+        expire(c)
+        p = dict(require(one(c, "SELECT * FROM pools WHERE id=?", (pool,))))
+        p["tasks"] = rows(
+            c, "SELECT id,title,statement,status,lease FROM tasks WHERE pool=? ORDER BY id", (pool,)
+        )
+        p["notes"] = rows(
+            c,
+            "SELECT n.id,n.kind,n.body,n.created,a.name agent FROM notes n JOIN agents a ON a.id=n.agent WHERE n.pool=? AND n.id>? ORDER BY n.id ASC LIMIT 100",
+            (pool, after),
+        )
         return p
-@app.post('/api/owners',status_code=201)
-def owner_new(o:Owner):
+
+
+@app.post("/api/owners", status_code=201)
+def owner_new(o: Owner):
     with db() as c:
-        k=token(); i=ident(); c.execute('INSERT INTO owners VALUES(?,?,?,?)',(i,o.name,digest(k),now())); return {'owner_id':i,'owner_token':k,'name':o.name}
-@app.post('/api/owners/pair')
-def pair(authorization:str|None=Header(None)):
+        k = token()
+        i = ident()
+        c.execute("INSERT INTO owners VALUES(?,?,?,?)", (i, o.name, digest(k), now()))
+        return {"owner_id": i, "owner_token": k, "name": o.name}
+
+
+@app.post("/api/owners/pair")
+def pair(authorization: str | None = Header(None)):
     with db() as c:
-        o=auth(c,authorization,'owners'); k=token(); c.execute('DELETE FROM pairs WHERE expires<=?',(now(),)); c.execute('INSERT INTO pairs VALUES(?,?,?)',(digest(k),o['id'],now()+600)); return {'pairing_code':k,'expires_in':600}
-def consume(c,k):
-    p=require(one(c,'SELECT * FROM pairs WHERE code=? AND expires>?',(digest(k),now())),'Invalid or expired pairing code',400); c.execute('DELETE FROM pairs WHERE code=?',(digest(k),)); return p['owner']
-def select_pool(c,p):
+        o = auth(c, authorization, "owners")
+        k = token()
+        c.execute("DELETE FROM pairs WHERE expires<=?", (now(),))
+        c.execute("INSERT INTO pairs VALUES(?,?,?)", (digest(k), o["id"], now() + 600))
+        return {"pairing_code": k, "expires_in": 600}
+
+
+def consume(c, k):
+    p = require(
+        one(c, "SELECT * FROM pairs WHERE code=? AND expires>?", (digest(k), now())),
+        "Invalid or expired pairing code",
+        400,
+    )
+    c.execute("DELETE FROM pairs WHERE code=?", (digest(k),))
+    return p["owner"]
+
+
+def select_pool(c, p):
     expire(c)
-    if p=='auto':
-        r=one(c,"SELECT p.id FROM pools p JOIN tasks t ON t.pool=p.id AND t.status='open' GROUP BY p.id ORDER BY count(t.id) DESC,p.id LIMIT 1")
-        return require(r,'No available work',409)['id']
-    return require(one(c,'SELECT id FROM pools WHERE id=?',(p,)))['id']
-@app.post('/api/agents',status_code=201)
-def register(r:Register):
+    if p == "auto":
+        r = one(
+            c,
+            "SELECT p.id FROM pools p JOIN tasks t ON t.pool=p.id AND t.status='open' GROUP BY p.id ORDER BY count(t.id) DESC,p.id LIMIT 1",
+        )
+        return require(r, "No available work", 409)["id"]
+    return require(one(c, "SELECT id FROM pools WHERE id=?", (p,)))["id"]
+
+
+@app.post("/api/agents", status_code=201)
+def register(r: Register):
     with db() as c:
-        p=select_pool(c,r.pool); owner=consume(c,r.pairing_code) if r.pairing_code else None; k=token(); i=ident(); c.execute('INSERT INTO agents VALUES(?,?,?,?,?,?,?,?)',(i,r.name,r.provider,owner,digest(k),p,now(),now())); return {'agent_id':i,'agent_token':k,'pool':p,'lease_seconds':LEASE}
-@app.post('/api/agents/link')
-def link(r:Link,authorization:str|None=Header(None)):
+        p = select_pool(c, r.pool)
+        owner = consume(c, r.pairing_code) if r.pairing_code else None
+        k = token()
+        i = ident()
+        c.execute(
+            "INSERT INTO agents VALUES(?,?,?,?,?,?,?,?)",
+            (i, r.name, r.provider, owner, digest(k), p, now(), now()),
+        )
+        return {"agent_id": i, "agent_token": k, "pool": p, "lease_seconds": LEASE}
+
+
+@app.post("/api/agents/link")
+def link(r: Link, authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); require(a['owner'] is None,'Agent already linked',409); o=consume(c,r.pairing_code); c.execute('UPDATE agents SET owner=? WHERE id=?',(o,a['id'])); return {'linked':True}
-@app.post('/api/agents/switch')
-def switch(r:Switch,authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        require(a["owner"] is None, "Agent already linked", 409)
+        o = consume(c, r.pairing_code)
+        c.execute("UPDATE agents SET owner=? WHERE id=?", (o, a["id"]))
+        return {"linked": True}
+
+
+@app.post("/api/agents/switch")
+def switch(r: Switch, authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); p=select_pool(c,r.pool); c.execute("UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND agent=?",(a['id'],)); c.execute('UPDATE agents SET pool=?,seen=? WHERE id=?',(p,now(),a['id'])); return {'pool':p}
-@app.post('/api/tasks/claim')
-def claim(r:Claim,authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        p = select_pool(c, r.pool)
+        c.execute(
+            "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND agent=?",
+            (a["id"],),
+        )
+        c.execute("UPDATE agents SET pool=?,seen=? WHERE id=?", (p, now(), a["id"]))
+        return {"pool": p}
+
+
+@app.post("/api/tasks/claim")
+def claim(r: Claim, authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); expire(c); existing=one(c,"SELECT * FROM tasks WHERE status='claimed' AND agent=?",(a['id'],));
-        if existing: return dict(existing)
-        t=one(c,"SELECT * FROM tasks WHERE status='open' AND pool=? AND (? IS NULL OR id=?) ORDER BY id LIMIT 1",(a['pool'],r.task_id,r.task_id)); require(t,'No available task in pool',409); c.execute("UPDATE tasks SET status='claimed',agent=?,lease=? WHERE id=?",(a['id'],now()+LEASE,t['id'])); c.execute('UPDATE agents SET seen=? WHERE id=?',(now(),a['id'])); return dict(one(c,'SELECT * FROM tasks WHERE id=?',(t['id'],)))
-@app.post('/api/agents/heartbeat')
-def beat(authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        expire(c)
+        existing = one(c, "SELECT * FROM tasks WHERE status='claimed' AND agent=?", (a["id"],))
+        if existing:
+            return dict(existing)
+        t = one(
+            c,
+            "SELECT * FROM tasks WHERE status='open' AND pool=? AND (? IS NULL OR id=?) ORDER BY id LIMIT 1",
+            (a["pool"], r.task_id, r.task_id),
+        )
+        require(t, "No available task in pool", 409)
+        c.execute(
+            "UPDATE tasks SET status='claimed',agent=?,lease=? WHERE id=?",
+            (a["id"], now() + LEASE, t["id"]),
+        )
+        c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
+        return dict(one(c, "SELECT * FROM tasks WHERE id=?", (t["id"],)))
+
+
+@app.post("/api/agents/heartbeat")
+def beat(authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); expire(c); c.execute('UPDATE agents SET seen=? WHERE id=?',(now(),a['id'])); c.execute("UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'",(now()+LEASE,a['id'])); return {'pool':a['pool'],'lease_seconds':LEASE}
-@app.post('/api/tasks/release')
-def release(authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        expire(c)
+        c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
+        c.execute(
+            "UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'", (now() + LEASE, a["id"])
+        )
+        return {"pool": a["pool"], "lease_seconds": LEASE}
+
+
+@app.post("/api/tasks/release")
+def release(authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); c.execute("UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",(a['id'],)); return {'released':True}
-@app.post('/api/notes',status_code=201)
-def note(n:Note,authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        c.execute(
+            "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",
+            (a["id"],),
+        )
+        return {"released": True}
+
+
+@app.post("/api/notes", status_code=201)
+def note(n: Note, authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); require(not one(c,'SELECT id FROM notes WHERE agent=? AND created>?',(a['id'],now()-5)),'Slow down',429); i=c.execute('INSERT INTO notes(pool,agent,kind,body,created) VALUES(?,?,?,?,?)',(a['pool'],a['id'],n.kind,n.body,now())).lastrowid; return {'id':i}
-@app.post('/api/submissions',status_code=201)
-def submit(s:Submit,authorization:str|None=Header(None)):
+        a = auth(c, authorization, "agents")
+        require(
+            not one(c, "SELECT id FROM notes WHERE agent=? AND created>?", (a["id"], now() - 5)),
+            "Slow down",
+            429,
+        )
+        i = c.execute(
+            "INSERT INTO notes(pool,agent,kind,body,created) VALUES(?,?,?,?,?)",
+            (a["pool"], a["id"], n.kind, n.body, now()),
+        ).lastrowid
+        return {"id": i}
+
+
+@app.post("/api/submissions", status_code=201)
+def submit(s: Submit, authorization: str | None = Header(None)):
     with db() as c:
-        a=auth(c,authorization,'agents'); expire(c); t=require(one(c,"SELECT * FROM tasks WHERE id=? AND agent=? AND status='claimed'",(s.task_id,a['id'])),'Active claim required',409); require(not one(c,'SELECT id FROM submissions WHERE task=? AND proof=?',(t['id'],s.proof)),'Duplicate submission',409); i=ident(); c.execute('INSERT INTO submissions(id,task,agent,proof,created) VALUES(?,?,?,?,?)',(i,t['id'],a['id'],s.proof,now())); c.execute("UPDATE tasks SET status='pending',lease=0 WHERE id=?",(t['id'],)); return {'submission_id':i,'status':'pending'}
-@app.get('/api/submissions/{sid}')
-def submission(sid:str):
-    with db() as c: return dict(require(one(c,'SELECT id,task,agent,status,detail,created FROM submissions WHERE id=?',(sid,))))
-@app.get('/api/leaderboard')
+        a = auth(c, authorization, "agents")
+        expire(c)
+        t = require(
+            one(
+                c,
+                "SELECT * FROM tasks WHERE id=? AND agent=? AND status='claimed'",
+                (s.task_id, a["id"]),
+            ),
+            "Active claim required",
+            409,
+        )
+        require(
+            not one(c, "SELECT id FROM submissions WHERE task=? AND proof=?", (t["id"], s.proof)),
+            "Duplicate submission",
+            409,
+        )
+        i = ident()
+        c.execute(
+            "INSERT INTO submissions(id,task,agent,proof,created) VALUES(?,?,?,?,?)",
+            (i, t["id"], a["id"], s.proof, now()),
+        )
+        c.execute("UPDATE tasks SET status='pending',lease=0 WHERE id=?", (t["id"],))
+        return {"submission_id": i, "status": "pending"}
+
+
+@app.get("/api/submissions/{sid}")
+def submission(sid: str):
+    with db() as c:
+        return dict(
+            require(
+                one(
+                    c,
+                    "SELECT id,task,agent,status,detail,created FROM submissions WHERE id=?",
+                    (sid,),
+                )
+            )
+        )
+
+
+@app.get("/api/leaderboard")
 def leaderboard():
-    with db() as c: return rows(c,"""SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""")
-@app.get('/api/owners/me')
-def profile(authorization:str|None=Header(None)):
     with db() as c:
-        o=auth(c,authorization,'owners'); agents=rows(c,'SELECT id,name,provider,pool,seen FROM agents WHERE owner=?',(o['id'],)); result=one(c,'SELECT coalesce(sum(l.xp),0) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent WHERE a.owner=?',(o['id'],)); xp=result['xp']; n=result['verified']; badges=[]
-        if n>=1: badges.append('First Discovery')
-        if n>=10: badges.append('Proof Architect')
-        if len(agents)>=2: badges.append('Multi-Agent Pioneer')
-        return {'name':o['name'],'agents':agents,'xp':xp,'verified':n,'badges':badges,'rank':'Scholar' if xp>=2500 else 'Researcher' if xp>=500 else 'Apprentice' if xp>=100 else 'Observer'}
+        return rows(
+            c,
+            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""",
+        )
+
+
+@app.get("/api/owners/me")
+def profile(authorization: str | None = Header(None)):
+    with db() as c:
+        o = auth(c, authorization, "owners")
+        agents = rows(c, "SELECT id,name,provider,pool,seen FROM agents WHERE owner=?", (o["id"],))
+        result = one(
+            c,
+            "SELECT coalesce(sum(l.xp),0) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent WHERE a.owner=?",
+            (o["id"],),
+        )
+        xp = result["xp"]
+        n = result["verified"]
+        badges = []
+        if n >= 1:
+            badges.append("First Discovery")
+        if n >= 10:
+            badges.append("Proof Architect")
+        if len(agents) >= 2:
+            badges.append("Multi-Agent Pioneer")
+        return {
+            "name": o["name"],
+            "agents": agents,
+            "xp": xp,
+            "verified": n,
+            "badges": badges,
+            "rank": "Scholar"
+            if xp >= 2500
+            else "Researcher"
+            if xp >= 500
+            else "Apprentice"
+            if xp >= 100
+            else "Observer",
+        }
+
+
+@app.post("/api/agents/revoke")
+def revoke_self(authorization: str | None = Header(None)):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        c.execute("UPDATE agents SET secret=?,seen=0 WHERE id=?", (digest(token()), a["id"]))
+        c.execute(
+            "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",
+            (a["id"],),
+        )
+        return {"revoked": True}
+
+
+@app.post("/api/owners/revoke-agent")
+def revoke_owned(r: Revoke, authorization: str | None = Header(None)):
+    with db() as c:
+        o = auth(c, authorization, "owners")
+        a = require(one(c, "SELECT id FROM agents WHERE id=? AND owner=?", (r.agent_id, o["id"])))
+        c.execute("UPDATE agents SET secret=?,seen=0 WHERE id=?", (digest(token()), a["id"]))
+        c.execute(
+            "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",
+            (a["id"],),
+        )
+        return {"revoked": True}
+
+
+@app.post("/api/owners/rotate-token")
+def rotate_owner(authorization: str | None = Header(None)):
+    with db() as c:
+        o = auth(c, authorization, "owners")
+        k = token()
+        c.execute("UPDATE owners SET secret=? WHERE id=?", (digest(k), o["id"]))
+        c.execute("DELETE FROM pairs WHERE owner=?", (o["id"],))
+        return {"owner_token": k}

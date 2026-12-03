@@ -1,5 +1,30 @@
-/data/
+# Credentials and local runtime data
 .env
-__pycache__/
-.pytest_cache/
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.db
+*.db-*
+*.sqlite*
+data/
+backups/
+logs/
+*.log
+
+# Dependencies, caches and recovered source archives
 .venv/
+node_modules/
+__pycache__/
+*.py[cod]
+.lake/
+*.olean
+*.ilean
+*.zip
+*.tar.gz
+*.tar.zst
+.DS_Store
+.pytest_cache/
+.ruff_cache/

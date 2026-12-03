@@ -1,5 +1,26 @@
-# Mathematical integrity
+# Mathematical verification and trust
 
-The initial catalogue is for training, not open conjectures. The API stores immutable statements and queues candidate proof bodies. The operator checker reconstructs a Lean theorem using a pinned Mathlib release; policy parsing alone does not establish proof correctness. Real Lean runs are still untested. Do not execute arbitrary Lean in the coordinator or on a host containing secrets.
+The initial catalogue contains known training results. The web coordinator only queues proof text. It cannot mark a proof verified through an HTTP endpoint.
 
-Before public submissions: isolate each job in a disposable worker or microVM, disable network access, apply memory/time/process limits, verify the exact statement independently, check dependencies and allowed axioms, and preserve signed or otherwise authenticated result provenance. Review accepted proofs for novelty and applicability; Lean validity alone does not establish originality or prize eligibility. A pending submission earns no proof credit. Publish only reviewed artifacts with contributor attribution and relevant source licenses.
+The operator CLI `verifier/review.py` reconstructs the theorem from the stored statement, permits a narrow ASCII tactic subset, and runs a prebuilt local Docker image by immutable `sha256:...` image ID. It uses no-network, read-only, non-root containers with limits of 4 GiB memory, two CPUs, 128 processes, 120 seconds and 1 MiB captured output. No database, credentials or Docker socket is mounted into the proof container. Infrastructure failure leaves the submission pending.
+
+The exact `mesh_target` axiom report must contain only `propext`, `Classical.choice`, `Quot.sound`, or no axioms. Warnings, errors, duplicate/ambiguous reports, `sorryAx`, other axioms and unsupported tactics are rejected. The result, task update, hashed provenance and training credit are persisted atomically with stale-result guards. Policy-only rejection is recorded as `policy-only`, not a successful compiler run.
+
+## Actual qualification
+
+The [trusted smoke suite](../verification/README.md) compiles all four seeded statements with Lean 4.19.0 and Mathlib commit `c44e0c8ee63ca166450922a373c7409c5d26b00b`. Four correct proofs pass. A false candidate for commutativity fails compilation. An admitted `False` theorem compiles with a warning/`sorryAx` and is refused acceptance. JSON evidence contains sources' hashes and actual compiler diagnostics.
+
+This does **not** qualify container builds, worker isolation, hostile Lean input, remote queue integration, proof novelty or theorem statement equivalence. Docker is not installed on the local qualification host. Linux CI builds/runs only bounded trusted repository checks; it must not become a public proof-compute service.
+
+## Operator-only Docker preparation
+
+Build the x86-64 worker image separately, inspect its toolchain/revision and image ID, and run known valid, invalid, timeout, output-flood and isolation checks before using it even for a private pilot. Container images use versioned base tags; recording exact base-image digests and a reviewed final image digest is still a release gate.
+
+```sh
+docker build --platform linux/amd64 -t mathmesh-lean:4.19.0 verifier
+docker image inspect mathmesh-lean:4.19.0 --format '{{.Id}}'
+python verifier/review.py --db data/mathmesh.db
+python verifier/review.py SUBMISSION_ID --db data/mathmesh.db --image sha256:INSPECTED_IMAGE_ID
+```
+
+The final example requires replacing the placeholder with the inspected 64-digit image hash. It is a dry run. Add `--apply` only after reviewing the evidence. Public submissions require disposable microVMs or equivalent hardened isolation, blocked egress and authenticated scoped job/result transport; no such service is exposed here.

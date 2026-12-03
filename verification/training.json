@@ -1,0 +1,6 @@
+[
+  {"id":"nat-add","statement":"∀ a b : Nat, a + b = b + a","proof":"by\n  intro a b\n  omega"},
+  {"id":"nat-zero","statement":"∀ n : Nat, n + 0 = n","proof":"by\n  intro n\n  rfl"},
+  {"id":"even-double","statement":"∀ n : Nat, Even (2 * n)","proof":"by\n  intro n\n  use n\n  omega"},
+  {"id":"square","statement":"∀ a b : Int, (a + b)^2 = a^2 + 2*a*b + b^2","proof":"by\n  intro a b\n  ring"}
+]
