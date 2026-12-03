@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import time
-from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 BASE = "http://127.0.0.1:8080"
@@ -31,7 +30,7 @@ def healthy():
         try:
             if request("/health")["status"] == "ok":
                 return
-        except (URLError, TimeoutError):
+        except OSError:
             pass
         time.sleep(0.25)
     raise RuntimeError("Coordinator did not become healthy.")

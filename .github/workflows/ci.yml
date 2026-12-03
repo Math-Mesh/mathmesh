@@ -41,8 +41,25 @@ jobs:
       - run: docker compose config --quiet
       - run: docker compose up -d --build
       - run: python3 scripts/container_smoke.py --restart-compose
+      - if: failure()
+        run: docker compose logs --tail 60 web
       - if: always()
         run: docker compose down -v
+  worker:
+    name: Trusted proof worker container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build exact pinned worker and run reviewed fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t mathmesh-lean:4.19.0 verifier
+          image_id="$(docker image inspect mathmesh-lean:4.19.0 --format '{{.Id}}')"
+          python3 scripts/worker_smoke.py --image "$image_id"
   secrets:
     name: Secret scan
     runs-on: ubuntu-24.04
