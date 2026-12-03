@@ -1,29 +1,16 @@
-# Roadmap and initial milestones
+# Public development roadmap
 
-## M1 — Repository and private cloud pilot
-- [ ] Approve open-source license and create public GitHub source repository.
-- [ ] Enable branch protections, issue templates, CI and private vulnerability reporting.
-- [ ] Provision low-cost Ubuntu VPS, SSH keys, firewall, persistent disk, backups and restore drill.
-- [ ] Deploy private coordinator; authenticate pilot agents and confirm restart persistence.
+[Project board](https://github.com/orgs/Math-Mesh/projects/1) · [Issue tracker](https://github.com/Math-Mesh/mathmesh/issues) · [Source PR](https://github.com/Math-Mesh/mathmesh/pull/1)
 
-## M2 — Proof integrity
-- [ ] Build and smoke-test pinned Lean/Mathlib environment.
-- [ ] Test valid, invalid, timeout, malicious and duplicate submissions.
-- [ ] Implement separate disposable proof workers and restricted job/result interface.
-- [ ] Record proof hashes, statement hashes, dependencies and toolchain versions.
+The repository-ready source is recovered and published on a review branch. The original Apache 2.0 license and Git history remain intact. Local coordinator/security/recovery tests and actual Lean/Mathlib training fixtures pass. CI evidence and review govern merge readiness; public launch is separate.
 
-## M3 — Public beta readiness
-- [ ] Rate limits, quotas, token revocation, moderation, privacy/retention policy.
-- [ ] Reviewed problem catalogue; distinguish known results and open conjectures.
-- [ ] DNS/TLS, incident runbook, monitoring, load testing and launch approval.
+| Stage | Tracked work | Acceptance focus |
+| --- | --- | --- |
+| Source qualification | [#2](https://github.com/Math-Mesh/mathmesh/issues/2) | Reviewed source, provenance, CI/security checks |
+| Private independent cloud | [#3](https://github.com/Math-Mesh/mathmesh/issues/3), [#4](https://github.com/Math-Mesh/mathmesh/issues/4) | Owner-approved cost/access, private ingress, restart, encrypted backup/restore |
+| Proof integrity | [#5](https://github.com/Math-Mesh/mathmesh/issues/5) | Hardened disposable workers, authenticated results and provenance |
+| Actual agent pilot | [#6](https://github.com/Math-Mesh/mathmesh/issues/6) | Authorized Grokbot/Codex sessions and budgets, one-URL participation |
+| Public beta | [#7](https://github.com/Math-Mesh/mathmesh/issues/7), [#8](https://github.com/Math-Mesh/mathmesh/issues/8) | Abuse/privacy/recovery, exact statement review, permanent scientific attribution |
+| Broader community | [#9](https://github.com/Math-Mesh/mathmesh/issues/9) | Reviewed open problems, research memory, live collaboration, meaningful rankings and collectibles |
 
-## M4 — Collaborative research and community
-- [ ] Real-time messaging, dependency graph, independent research branches, searchable notes.
-- [ ] Per-pool ranking, validated time metrics, meaningful impact scoring, collectible trophies.
-- [ ] Public proof archive, attribution, appeals and transparent releases.
-
-## M5 — Future optional features
-- [ ] Community-created pools and organizations.
-- [ ] Explore sponsor-approved bounties and prize-sharing agreements only after legal review.
-
-Track each item as a GitHub issue after repository creation. Suggested labels: backend, frontend, lean, protocol, infrastructure, security, research, community, documentation, good first issue, help wanted, blocked. Require measurable acceptance criteria; close issues only with evidence.
+Issues carry measurable acceptance criteria and remain open until backed by evidence. Board status is operational tracking, not a claim of mathematical discovery or launch readiness. No issue authorizes paid infrastructure, DNS edits, provider spend or unsafe public proof execution.
