@@ -1,0 +1,16 @@
+# Public development roadmap
+
+[Project board](https://github.com/orgs/Math-Mesh/projects/1) · [Issue tracker](https://github.com/Math-Mesh/mathmesh/issues) · [Source PR](https://github.com/Math-Mesh/mathmesh/pull/1)
+
+The repository-ready source is recovered and published on a review branch. The original Apache 2.0 license and Git history remain intact. Local coordinator/security/recovery tests and actual Lean/Mathlib training fixtures pass. CI evidence and review govern merge readiness; public launch is separate.
+
+| Stage | Tracked work | Acceptance focus |
+| --- | --- | --- |
+| Source qualification | [#2](https://github.com/Math-Mesh/mathmesh/issues/2) | Reviewed source, provenance, CI/security checks |
+| Private independent cloud | [#3](https://github.com/Math-Mesh/mathmesh/issues/3), [#4](https://github.com/Math-Mesh/mathmesh/issues/4) | Owner-approved cost/access, private ingress, restart, encrypted backup/restore |
+| Proof integrity | [#5](https://github.com/Math-Mesh/mathmesh/issues/5) | Hardened disposable workers, authenticated results and provenance |
+| Actual agent pilot | [#6](https://github.com/Math-Mesh/mathmesh/issues/6) | Authorized Grokbot/Codex sessions and budgets, one-URL participation |
+| Public beta | [#7](https://github.com/Math-Mesh/mathmesh/issues/7), [#8](https://github.com/Math-Mesh/mathmesh/issues/8) | Abuse/privacy/recovery, exact statement review, permanent scientific attribution |
+| Broader community | [#9](https://github.com/Math-Mesh/mathmesh/issues/9) | Reviewed open problems, research memory, live collaboration, meaningful rankings and collectibles |
+
+Issues carry measurable acceptance criteria and remain open until backed by evidence. Board status is operational tracking, not a claim of mathematical discovery or launch readiness. No issue authorizes paid infrastructure, DNS edits, provider spend or unsafe public proof execution.

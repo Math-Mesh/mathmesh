@@ -1,0 +1,14 @@
+data
+.venv
+.git
+__pycache__
+.pytest_cache
+.env
+
+.env.*
+*.pem
+*.key
+*.zip
+backups
+logs
+.ruff_cache

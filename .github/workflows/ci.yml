@@ -1,0 +1,109 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  coordinator:
+    name: Coordinator and repository checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements-dev.txt
+      - run: python -m pytest -q
+      - run: ruff check . && ruff format --check .
+      - run: python scripts/check_repository.py
+      - run: node --check static/app.js
+      - run: pip-audit -r requirements.txt --disable-pip --require-hashes
+  container:
+    name: Private coordinator container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MATHMESH_INVITE_TOKEN: disposable-container-test-invitation-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose config --quiet
+      - run: docker compose up -d --build
+      - run: python3 scripts/container_smoke.py --restart-compose
+      - if: failure()
+        run: docker compose logs --tail 60 web
+      - if: always()
+        run: docker compose down -v
+  worker:
+    name: Trusted proof worker container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build exact pinned worker and run reviewed fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t mathmesh-lean:4.19.0 verifier
+          image_id="$(docker image inspect mathmesh-lean:4.19.0 --format '{{.Id}}')"
+          python3 scripts/worker_smoke.py --image "$image_id"
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install verified Gitleaks and scan history
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz -o gitleaks.tar.gz
+          echo '9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  gitleaks.tar.gz' | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+  lean:
+    name: Lean and Mathlib smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned official toolchain and library
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ELAN_HOME="$RUNNER_TEMP/elan"
+          curl --fail --silent --show-error --location --retry 3 https://github.com/leanprover/elan/releases/download/v4.1.2/elan-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "f81c2e48c1588d4612cd2c8851947898a45ac8d72748a07dff3a5694f1cf589b  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP" elan-init
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          export PATH="$ELAN_HOME/bin:$PATH"
+          git clone --depth 1 --branch v4.19.0 https://github.com/leanprover-community/mathlib4.git "$RUNNER_TEMP/mathlib"
+          test "$(git -C "$RUNNER_TEMP/mathlib" rev-parse HEAD)" = c44e0c8ee63ca166450922a373c7409c5d26b00b
+          cd "$RUNNER_TEMP/mathlib"
+          lake exe cache get
+      - name: Compile valid and invalid trusted fixtures
+        shell: bash
+        run: |
+          export ELAN_HOME="$RUNNER_TEMP/elan"
+          export PATH="$ELAN_HOME/bin:$PATH"
+          python3 scripts/lean_smoke.py --mathlib-dir "$RUNNER_TEMP/mathlib" --report "$RUNNER_TEMP/lean-smoke.json"

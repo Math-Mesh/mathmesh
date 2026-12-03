@@ -1,0 +1,17 @@
+name: Bug report
+description: Report a reproducible problem using non-sensitive examples.
+title: "bug: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, affected commit, environment and evidence
+      description: Do not post tokens, private data or vulnerability details.
+    validations:
+      required: true

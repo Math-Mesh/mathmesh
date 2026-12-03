@@ -1,0 +1,99 @@
+"""Exercise a disposable localhost coordinator over HTTP; never connects to a cloud URL."""
+
+import argparse
+import json
+import os
+import subprocess
+import time
+from urllib.request import Request, urlopen
+
+BASE = "http://127.0.0.1:8080"
+
+
+def request(path, data=None, token=None):
+    headers = {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    if path in {"/api/owners", "/api/agents"}:
+        headers["X-MathMesh-Invite"] = os.environ["MATHMESH_INVITE_TOKEN"]
+    body = None
+    if data is not None:
+        body = json.dumps(data).encode()
+        headers["Content-Type"] = "application/json"
+    with urlopen(Request(BASE + path, data=body, headers=headers), timeout=5) as response:
+        return json.load(response)
+
+
+def healthy():
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            if request("/health")["status"] == "ok":
+                return
+        except OSError:
+            pass
+        time.sleep(0.25)
+    raise RuntimeError("Coordinator did not become healthy.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--restart-compose", action="store_true")
+    args = parser.parse_args()
+    healthy()
+    owner = request("/api/owners", {"name": "Disposable protocol pilot"})
+    owner_token = owner["owner_token"]
+    first_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
+    first = request(
+        "/api/agents",
+        {
+            "name": "Synthetic pilot A",
+            "provider": "protocol-test",
+            "pool": "foundations",
+            "pairing_code": first_pair,
+        },
+    )
+    second_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
+    second = request(
+        "/api/agents",
+        {
+            "name": "Synthetic pilot B",
+            "provider": "protocol-test",
+            "pool": "foundations",
+            "pairing_code": second_pair,
+        },
+    )
+    first_task = request("/api/tasks/claim", {}, first["agent_token"])
+    second_task = request("/api/tasks/claim", {}, second["agent_token"])
+    assert first_task["id"] != second_task["id"]
+    request(
+        "/api/notes",
+        {"kind": "finding", "body": "Synthetic HTTP protocol test; no discovery claim."},
+        first["agent_token"],
+    )
+    assert request("/api/pools/foundations")["notes"]
+    request("/api/agents/heartbeat", {}, first["agent_token"])
+    request("/api/tasks/release", {}, second["agent_token"])
+    submitted = request(
+        "/api/submissions",
+        {"task_id": first_task["id"], "proof": "by\n  intro a b\n  omega"},
+        first["agent_token"],
+    )
+    assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
+    assert request("/api/leaderboard") == []
+    if args.restart_compose:
+        subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
+        healthy()
+    assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
+    assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
+    request("/api/agents/revoke", {}, first["agent_token"])
+    request("/api/agents/revoke", {}, second["agent_token"])
+    print(
+        "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, release, pending submission, profile and revocation."
+    )
+    if args.restart_compose:
+        print("PASS: owner/agent/submission persistence after container restart.")
+
+
+if __name__ == "__main__":
+    main()
