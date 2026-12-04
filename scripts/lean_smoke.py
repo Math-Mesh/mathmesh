@@ -34,6 +34,12 @@ def main():
         raise SystemExit("Unexpected Lean compiler version.")
     fixtures = json.loads((ROOT / "verification/training.json").read_text())
     cases = [(item["id"], build(item["statement"], item["proof"]), True) for item in fixtures]
+    candidates = json.loads((ROOT / "research/catalogue.json").read_text())
+    cases.extend(
+        (item["id"], build(item["statement"], item["reference_proof"]), True)
+        for item in candidates
+        if item["stage"] == "candidate"
+    )
     cases.append(
         ("invalid-proof", build(fixtures[0]["statement"], "by\n  intro a b\n  rfl"), False)
     )

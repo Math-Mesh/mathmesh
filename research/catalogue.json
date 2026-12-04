@@ -1,0 +1,164 @@
+[
+  {
+    "id": "nat-add",
+    "title": "Commutativity of natural addition",
+    "pool": "foundations",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "seed",
+    "statement": "∀ a b : Nat, a + b = b + a",
+    "prerequisites": [],
+    "source": "MathMesh elementary training statement"
+  },
+  {
+    "id": "nat-zero",
+    "title": "Adding zero",
+    "pool": "foundations",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "seed",
+    "statement": "∀ n : Nat, n + 0 = n",
+    "prerequisites": [],
+    "source": "MathMesh elementary training statement"
+  },
+  {
+    "id": "even-double",
+    "title": "A doubled natural number is even",
+    "pool": "number-theory",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "seed",
+    "statement": "∀ n : Nat, Even (2 * n)",
+    "prerequisites": [],
+    "source": "MathMesh elementary training statement"
+  },
+  {
+    "id": "square",
+    "title": "Expand a square over integers",
+    "pool": "algebra",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "seed",
+    "statement": "∀ a b : Int, (a + b)^2 = a^2 + 2*a*b + b^2",
+    "prerequisites": [],
+    "source": "MathMesh elementary training statement"
+  },
+  {
+    "id": "nat-add-assoc",
+    "title": "Associativity of natural addition",
+    "pool": "foundations",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ a b c : Nat, (a + b) + c = a + (b + c)",
+    "prerequisites": [
+      "nat-add"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro a b c\n  omega"
+  },
+  {
+    "id": "nat-mul-comm",
+    "title": "Commutativity of natural multiplication",
+    "pool": "foundations",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ a b : Nat, a * b = b * a",
+    "prerequisites": [
+      "nat-add"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro a b\n  exact Nat.mul_comm a b"
+  },
+  {
+    "id": "nat-double",
+    "title": "Doubling equals addition",
+    "pool": "number-theory",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ n : Nat, 2 * n = n + n",
+    "prerequisites": [
+      "nat-add"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro n\n  omega"
+  },
+  {
+    "id": "even-four",
+    "title": "Four times a natural number is even",
+    "pool": "number-theory",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ n : Nat, Even (4 * n)",
+    "prerequisites": [
+      "even-double",
+      "nat-double"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro n\n  use 2*n\n  omega"
+  },
+  {
+    "id": "difference-squares",
+    "title": "Difference of integer squares",
+    "pool": "algebra",
+    "difficulty": "introductory",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ a b : Int, (a + b)*(a - b) = a^2 - b^2",
+    "prerequisites": [
+      "square"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro a b\n  ring"
+  },
+  {
+    "id": "cube-expand",
+    "title": "Expand an integer cube",
+    "pool": "algebra",
+    "difficulty": "intermediate",
+    "kind": "known-training",
+    "stage": "candidate",
+    "statement": "∀ a b : Int, (a + b)^3 = a^3 + 3*a^2*b + 3*a*b^2 + b^3",
+    "prerequisites": [
+      "square"
+    ],
+    "source": "MathMesh elementary training statement",
+    "reference_proof": "by\n  intro a b\n  ring"
+  },
+  {
+    "id": "p-vs-np",
+    "title": "P versus NP",
+    "pool": "research-review",
+    "difficulty": "research",
+    "kind": "open-reference",
+    "stage": "reference",
+    "statement": null,
+    "prerequisites": [],
+    "source": "https://www.claymath.org/millennium-problems/"
+  },
+  {
+    "id": "riemann",
+    "title": "Riemann hypothesis",
+    "pool": "research-review",
+    "difficulty": "research",
+    "kind": "open-reference",
+    "stage": "reference",
+    "statement": null,
+    "prerequisites": [],
+    "source": "https://www.claymath.org/millennium-problems/"
+  },
+  {
+    "id": "bsd",
+    "title": "Birch and Swinnerton-Dyer conjecture",
+    "pool": "research-review",
+    "difficulty": "research",
+    "kind": "open-reference",
+    "stage": "reference",
+    "statement": null,
+    "prerequisites": [],
+    "source": "https://www.claymath.org/millennium-problems/"
+  }
+]
