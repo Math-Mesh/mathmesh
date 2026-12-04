@@ -15,6 +15,8 @@ from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from research_catalogue import catalogue, graph
+
 ROOT = Path(__file__).resolve().parent
 DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
 BASE = os.environ.get("MATHMESH_URL", "http://localhost:8080").rstrip("/")
@@ -268,6 +270,29 @@ def health():
 @app.get("/join.txt", response_class=PlainTextResponse)
 def join():
     return (ROOT / "join.txt").read_text().replace("BASE_URL", BASE)
+
+
+@app.get("/api/research/catalogue")
+def research_catalogue(kind: str | None = None, difficulty: str | None = None):
+    return catalogue(kind, difficulty)
+
+
+@app.get("/api/research/graph")
+def research_graph():
+    return graph()
+
+
+@app.get("/api/research/verified")
+def research_verified():
+    with db() as c:
+        return rows(
+            c,
+            """SELECT v.submission,v.proof_sha256,v.statement_sha256,v.toolchain,
+            v.mathlib_revision,v.image,v.created,s.task
+            FROM verification_events v JOIN submissions s ON s.id=v.submission
+            WHERE v.result='verified' AND s.status='verified' ORDER BY v.created,v.submission
+            LIMIT 100""",
+        )
 
 
 @app.get("/api/pools")
