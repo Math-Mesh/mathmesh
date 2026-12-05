@@ -14,8 +14,18 @@ CLOCK_SKEW = 15
 HEX = re.compile(r"[0-9a-f]{64}")
 IDENT = re.compile(r"[A-Za-z0-9_-]{1,80}")
 JOB_FIELDS = {
-    "version", "kind", "job_id", "worker_id", "submission_id", "statement_sha256",
-    "proof_sha256", "toolchain", "mathlib_revision", "image_id", "issued_at", "expires_at",
+    "version",
+    "kind",
+    "job_id",
+    "worker_id",
+    "submission_id",
+    "statement_sha256",
+    "proof_sha256",
+    "toolchain",
+    "mathlib_revision",
+    "image_id",
+    "issued_at",
+    "expires_at",
 }
 RESULT_FIELDS = JOB_FIELDS | {"job_sha256", "outcome", "diagnostic_sha256"}
 TOOLCHAIN = "leanprover/lean4:v4.19.0"
@@ -41,6 +51,7 @@ def _key(key):
 
 
 def _shape(payload, kind, now):
+    _require(kind in ("job", "result"), "Unknown envelope kind")
     fields = JOB_FIELDS if kind == "job" else RESULT_FIELDS
     _require(type(payload) is dict and set(payload) == fields, "Unexpected envelope fields")
     _require(type(payload["version"]) is int and payload["version"] == VERSION, "Bad version")
