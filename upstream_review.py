@@ -12,7 +12,10 @@ MATHLIB = "c44e0c8ee63ca166450922a373c7409c5d26b00b"
 
 
 def git_blob(data):
-    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    # Git uses SHA-1 object IDs here; this is identification, not a security signature.
+    return hashlib.sha1(
+        b"blob " + str(len(data)).encode() + b"\0" + data, usedforsecurity=False
+    ).hexdigest()
 
 
 def validate(data):
