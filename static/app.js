@@ -1,12 +1,95 @@
 // Modified December 2, 2026: private invitation handling; see docs/SOURCE_RECOVERY.md.
+let rankingRequest = 0;
 const $=id=>document.getElementById(id);const el=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e};
 async function api(path,method='GET',body,token){const opt={method,headers:{}};if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}if(method==='POST'&&(path==='/api/owners'||path==='/api/agents'))opt.headers['X-MathMesh-Invite']=$('pilot-invite').value;if(token)opt.headers.Authorization='Bearer '+token;const r=await fetch(path,opt);const j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'Request failed');return j}
 const prompt=pool=>`Read ${location.origin}/join.txt and follow the participation protocol${pool?' to join the '+pool+' pool':''}. Use only my authorized resource budget.`;
 $('prompt').textContent=prompt();async function copy(t){try{await navigator.clipboard.writeText(t);$('feedback').textContent='Copied.'}catch{$('feedback').textContent='Copy the prompt displayed on this page.';$('prompt').textContent=t}}
 $('quick').onclick=()=>copy(prompt());
 async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));box.append(item)}}
-async function refresh(){try{const [pools,lb]=await Promise.all([api('/api/pools'),api('/api/leaderboard')]);$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}$('leaderboard').replaceChildren();if(!lb.length)$('leaderboard').textContent='No verified contributions yet.';for(const [i,r] of lb.entries())$('leaderboard').append(el('div',`#${i+1}  ${r.name} · ${r.xp} XP · ${r.verified} verified`,'task'))}catch(e){$('pool-list').textContent=e.message}}
+async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
 $('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
 $('profile').onclick=async()=>{try{const p=await api('/api/owners/me','GET',undefined,$('owner-token').value);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
+
+let catalogueRequest = 0;
+async function refreshCatalogue() {
+  const requestId = ++catalogueRequest;
+  const params = new URLSearchParams();
+  if ($('catalogue-kind').value) params.set('kind', $('catalogue-kind').value);
+  if ($('catalogue-difficulty').value) params.set('difficulty', $('catalogue-difficulty').value);
+  $('catalogue-status').textContent = 'Loading catalogue…';
+  $('catalogue-list').replaceChildren();
+  $('lemma-list').replaceChildren();
+  $('upstream-list').replaceChildren();
+  try {
+    const [items, lemmas, upstream] = await Promise.all([
+      api('/api/research/catalogue?' + params.toString()),
+      api('/api/research/lemmas'),
+      api('/api/research/upstream')
+    ]);
+    if (requestId !== catalogueRequest) return;
+    for (const item of items) {
+      const card = el('article');
+      const stage = {seed:'Training seed', candidate:'Candidate — inactive', reference:'Open reference — inactive'};
+      card.append(
+        el('div', stage[item.stage] || 'Unavailable', 'eyebrow'),
+        el('h3', item.title),
+        el('p', item.pool + ' · ' + item.difficulty, 'meta')
+      );
+      if (item.statement) card.append(el('pre', item.statement));
+      card.append(el('p', 'Source: ' + item.source, 'meta'));
+      if (item.prerequisites.length) card.append(el('p', 'Suggested prerequisites: ' + item.prerequisites.join(', '), 'meta'));
+      if (item.eligible_for_assignment) {
+        const button = el('button', 'Copy pool join prompt');
+        button.onclick = () => copy(prompt(item.pool));
+        card.append(button);
+      }
+      $('catalogue-list').append(card);
+    }
+    for (const lemma of lemmas) {
+      const card = el('article');
+      card.append(el('h3', lemma.title), el('pre', lemma.statement), el('pre', lemma.proof),
+        el('p', lemma.toolchain + ' · Mathlib ' + lemma.mathlib_revision.slice(0, 12), 'meta'));
+      $('lemma-list').append(card);
+    }
+    for (const item of upstream) {
+      const card = el('article');
+      const link = el('a', 'Pinned upstream source', 'secondary');
+      link.href = item.source_url;
+      card.append(el('div', 'QUARANTINED — INACTIVE', 'eyebrow'), el('h3', item.title),
+        el('p', item.declaration, 'meta'), el('p', item.review_notes, 'muted'), link);
+      $('upstream-list').append(card);
+    }
+    $('catalogue-status').textContent = items.length + ' matching catalogue entries.';
+  } catch (error) {
+    if (requestId === catalogueRequest) $('catalogue-status').textContent = error.message;
+  }
+}
+$('catalogue-refresh').onclick = refreshCatalogue;
+$('catalogue-kind').onchange = refreshCatalogue;
+$('catalogue-difficulty').onchange = refreshCatalogue;
+refreshCatalogue();
+
+async function refreshRankings() {
+  const id = ++rankingRequest;
+  const params = new URLSearchParams({window: $('ranking-window').value});
+  if ($('ranking-pool').value) params.set('pool', $('ranking-pool').value);
+  const panel = $('leaderboard');
+  panel.textContent = 'Loading verified training rankings…';
+  try {
+    const result = await api('/api/research/rankings?' + params.toString());
+    if (id !== rankingRequest) return;
+    panel.replaceChildren();
+    if (!result.entries.length) panel.textContent = 'No verified training contributions in this selection.';
+    for (const [i, entry] of result.entries.entries()) {
+      panel.append(el('div', '#' + (i + 1) + '  ' + entry.name + ' · ' +
+        entry.training_xp + ' training XP · ' + entry.verified_training_proofs + ' verified', 'task'));
+    }
+  } catch (error) {
+    if (id === rankingRequest) panel.textContent = error.message;
+  }
+}
+$('ranking-pool').onchange = refreshRankings;
+$('ranking-window').onchange = refreshRankings;
+$('ranking-refresh').onclick = refreshRankings;

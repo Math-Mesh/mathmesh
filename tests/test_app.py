@@ -24,6 +24,17 @@ def test_lifecycle():
     assert c.get("/").status_code == 200
     assert "PARTICIPATION PROTOCOL" in c.get("/join.txt").text
     assert len(c.get("/api/pools").json()) == 3
+    catalog = c.get("/api/research/catalogue")
+    assert catalog.status_code == 200
+    assert len(catalog.json()) == 13
+    refs = c.get("/api/research/catalogue?kind=open-reference").json()
+    assert len(refs) == 3
+    assert all(not item["eligible_for_assignment"] for item in refs)
+    assert len(c.get("/api/research/lemmas").json()) == 4
+    upstream = c.get("/api/research/upstream").json()
+    assert len(upstream) == 2
+    assert all(not item["eligible_for_assignment"] for item in upstream)
+    assert c.get("/api/research/graph").json()["edge_type"] == "suggested_learning_prerequisite"
     o = post("/api/owners", {"name": "Test Lab"}, expected=201)
     k = o["owner_token"]
     pair = post("/api/owners/pair", key=k)["pairing_code"]
@@ -55,6 +66,7 @@ def test_lifecycle():
     s = post("/api/submissions", {"task_id": t["id"], "proof": "by\n  intro a b\n  omega"}, ak, 201)
     assert c.get("/api/submissions/" + s["submission_id"]).json()["status"] == "pending"
     assert c.get("/api/leaderboard").json() == []
+    assert c.get("/api/research/verified").json() == []
     profile = c.get("/api/owners/me", headers={"Authorization": "Bearer " + k}).json()
     assert (
         len(profile["agents"]) == 2

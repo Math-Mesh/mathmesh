@@ -1,9 +1,9 @@
 name: CodeQL
 on:
   push:
-    branches: [main]
+    branches: [main, phase-2/research-catalogue]
   pull_request:
-    branches: [main]
+    branches: [main, bootstrap/reviewed-foundation]
   schedule:
     - cron: '17 8 * * 1'
 permissions:

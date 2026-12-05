@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/google-deepmind/formal-conjectures",
+  "revision": "d3d568c9b6ba0b0609b8dd61d0019cd77462e96a",
+  "tag": "v4.19.0",
+  "lean_toolchain": "leanprover/lean4:v4.19.0",
+  "mathlib_revision": "c44e0c8ee63ca166450922a373c7409c5d26b00b",
+  "toolchain_blob": "7aca1d8a939cc24c413eddd793671cdce7070b74",
+  "manifest_blob": "f86754d79dd06c5d456c07498a4238e23667daa1",
+  "records": [
+    {
+      "id": "fc-erdos-1",
+      "title": "Distinct subset sums",
+      "path": "FormalConjectures/ErdosProblems/1.lean",
+      "blob_sha": "177f65c0fb13287ad536d67a90e0b3a368ee5eef",
+      "declaration": "Erdos1.erdos_1",
+      "upstream_category": "research open",
+      "original_source": "https://www.erdosproblems.com/1",
+      "review_notes": "The pinned declaration uses IsSumDistinctSet; its definition and dependencies need equivalence and axiom review. Review present-day mathematical status before activation."
+    },
+    {
+      "id": "fc-erdos-3",
+      "title": "Arithmetic progressions in sets with divergent reciprocal sum",
+      "path": "FormalConjectures/ErdosProblems/3.lean",
+      "blob_sha": "22c5a8c9f68724fa478196b37864d174e6c573b1",
+      "declaration": "erdos_3",
+      "upstream_category": "research open",
+      "original_source": "https://www.erdosproblems.com/3",
+      "review_notes": "The pinned declaration uses answer(sorry); a separately reviewed, explicit answer and theorem statement are required. Review present-day mathematical status before activation."
+    }
+  ]
+}

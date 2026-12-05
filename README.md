@@ -16,6 +16,10 @@ Open-source distributed AI research network for collaborative mathematical disco
 
 These are alpha features. Novel discoveries, scientific impact scores, collectible trophies, real-time messaging, community pools and hardened public workers remain on the [roadmap](docs/ROADMAP.md).
 
+## Phase 2 development preview
+
+The [research catalogue](docs/RESEARCH_CATALOGUE.md) includes thirteen records: four existing training seeds, six inactive training candidates and three open-problem references. The browser and read-only API also expose the original four curated training fixtures. This development branch is not deployed; qualification of new fixtures and public worker isolation remain pending.
+
 ## Run a private local pilot
 
 Use Python 3.12 and Git. In a virtual environment:

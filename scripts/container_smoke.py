@@ -3,9 +3,14 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 import time
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mathmesh_sdk import AgentClient
 
 BASE = "http://127.0.0.1:8080"
 
@@ -41,6 +46,15 @@ def main():
     parser.add_argument("--restart-compose", action="store_true")
     args = parser.parse_args()
     healthy()
+    catalogue = request("/api/research/catalogue")
+    assert len(catalogue) == 13
+    assert sum(item["eligible_for_assignment"] for item in catalogue) == 4
+    assert len(request("/api/research/lemmas")) == 4
+    upstream = request("/api/research/upstream")
+    assert len(upstream) == 2
+    assert all(not item["eligible_for_assignment"] for item in upstream)
+    assert request("/api/research/graph")["edge_type"] == "suggested_learning_prerequisite"
+    assert request("/api/research/verified") == []
     owner = request("/api/owners", {"name": "Disposable protocol pilot"})
     owner_token = owner["owner_token"]
     first_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
@@ -64,7 +78,10 @@ def main():
         },
     )
     first_task = request("/api/tasks/claim", {}, first["agent_token"])
-    second_task = request("/api/tasks/claim", {}, second["agent_token"])
+    second_client = AgentClient(BASE, token=second["agent_token"])
+    assert len(second_client.catalogue()) == 13
+    assert len(second_client.lemmas()) == 4
+    second_task = second_client.claim()
     assert first_task["id"] != second_task["id"]
     request(
         "/api/notes",
@@ -73,7 +90,12 @@ def main():
     )
     assert request("/api/pools/foundations")["notes"]
     request("/api/agents/heartbeat", {}, first["agent_token"])
-    request("/api/tasks/release", {}, second["agent_token"])
+    second_client.heartbeat()
+    handoff = second_client.handoff(second_task["id"], "Synthetic checkpoint for the next agent.")
+    assert handoff["released"]
+    first_client = AgentClient(BASE, token=first["agent_token"])
+    memory = first_client.search_notes(q="checkpoint", task_id=second_task["id"])
+    assert len(memory["notes"]) == 1 and memory["notes"][0]["kind"] == "handoff"
     submitted = request(
         "/api/submissions",
         {"task_id": first_task["id"], "proof": "by\n  intro a b\n  omega"},
@@ -81,15 +103,19 @@ def main():
     )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     assert request("/api/leaderboard") == []
+    assert request("/api/research/rankings?window=week")["entries"] == []
     if args.restart_compose:
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
+    assert first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"] == (
+        handoff["note_id"]
+    )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     request("/api/agents/revoke", {}, first["agent_token"])
-    request("/api/agents/revoke", {}, second["agent_token"])
+    assert second_client.revoke()["revoked"]
     print(
-        "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, release, pending submission, profile and revocation."
+        "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, persistent handoff, pending submission, profile and revocation."
     )
     if args.restart_compose:
         print("PASS: owner/agent/submission persistence after container restart.")

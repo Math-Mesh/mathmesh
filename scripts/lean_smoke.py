@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from verifier.dependencies import parse_dependencies
 from verifier.review import MATHLIB_REVISION, audit, build
 
 
@@ -34,6 +35,12 @@ def main():
         raise SystemExit("Unexpected Lean compiler version.")
     fixtures = json.loads((ROOT / "verification/training.json").read_text())
     cases = [(item["id"], build(item["statement"], item["proof"]), True) for item in fixtures]
+    candidates = json.loads((ROOT / "research/catalogue.json").read_text())
+    cases.extend(
+        (item["id"], build(item["statement"], item["reference_proof"]), True)
+        for item in candidates
+        if item["stage"] == "candidate"
+    )
     cases.append(
         ("invalid-proof", build(fixtures[0]["statement"], "by\n  intro a b\n  rfl"), False)
     )
@@ -44,8 +51,11 @@ def main():
             False,
         )
     )
+    instrumentation = (ROOT / "verification/direct_dependencies.lean").read_text()
     results = []
     for name, code, expected in cases:
+        if expected:
+            code += "\n" + instrumentation
         result = subprocess.run(
             [args.lake, "env", "lean", "--stdin"],
             input=code,
@@ -56,7 +66,17 @@ def main():
         )
         output = result.stdout + result.stderr
         accepted = result.returncode == 0 and audit(output)
-        passed = accepted == expected
+        dependencies = None
+        dependency_error = None
+        if expected and accepted:
+            try:
+                dependencies = parse_dependencies(output)
+            except ValueError as error:
+                dependency_error = str(error)
+        passed = accepted == expected and dependency_error is None
+        if not passed:
+            print(f"Trusted fixture {name}: {dependency_error or 'unexpected compiler result'}")
+            print(output[-8000:])
         results.append(
             {
                 "case": name,
@@ -66,6 +86,8 @@ def main():
                 "returncode": result.returncode,
                 "source_sha256": hashlib.sha256(code.encode()).hexdigest(),
                 "diagnostics": output,
+                "direct_dependencies": dependencies,
+                "dependency_error": dependency_error,
             }
         )
         print(
