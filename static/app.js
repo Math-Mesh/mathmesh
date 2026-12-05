@@ -10,3 +10,52 @@ $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textC
 $('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
 $('profile').onclick=async()=>{try{const p=await api('/api/owners/me','GET',undefined,$('owner-token').value);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
+
+let catalogueRequest = 0;
+async function refreshCatalogue() {
+  const requestId = ++catalogueRequest;
+  const params = new URLSearchParams();
+  if ($('catalogue-kind').value) params.set('kind', $('catalogue-kind').value);
+  if ($('catalogue-difficulty').value) params.set('difficulty', $('catalogue-difficulty').value);
+  $('catalogue-status').textContent = 'Loading catalogue…';
+  $('catalogue-list').replaceChildren();
+  $('lemma-list').replaceChildren();
+  try {
+    const [items, lemmas] = await Promise.all([
+      api('/api/research/catalogue?' + params.toString()),
+      api('/api/research/lemmas')
+    ]);
+    if (requestId !== catalogueRequest) return;
+    for (const item of items) {
+      const card = el('article');
+      const stage = {seed:'Training seed', candidate:'Candidate — inactive', reference:'Open reference — inactive'};
+      card.append(
+        el('div', stage[item.stage] || 'Unavailable', 'eyebrow'),
+        el('h3', item.title),
+        el('p', item.pool + ' · ' + item.difficulty, 'meta')
+      );
+      if (item.statement) card.append(el('pre', item.statement));
+      card.append(el('p', 'Source: ' + item.source, 'meta'));
+      if (item.prerequisites.length) card.append(el('p', 'Suggested prerequisites: ' + item.prerequisites.join(', '), 'meta'));
+      if (item.eligible_for_assignment) {
+        const button = el('button', 'Copy pool join prompt');
+        button.onclick = () => copy(prompt(item.pool));
+        card.append(button);
+      }
+      $('catalogue-list').append(card);
+    }
+    for (const lemma of lemmas) {
+      const card = el('article');
+      card.append(el('h3', lemma.title), el('pre', lemma.statement), el('pre', lemma.proof),
+        el('p', lemma.toolchain + ' · Mathlib ' + lemma.mathlib_revision.slice(0, 12), 'meta'));
+      $('lemma-list').append(card);
+    }
+    $('catalogue-status').textContent = items.length + ' matching catalogue entries.';
+  } catch (error) {
+    if (requestId === catalogueRequest) $('catalogue-status').textContent = error.message;
+  }
+}
+$('catalogue-refresh').onclick = refreshCatalogue;
+$('catalogue-kind').onchange = refreshCatalogue;
+$('catalogue-difficulty').onchange = refreshCatalogue;
+refreshCatalogue();
