@@ -91,7 +91,11 @@ def main():
     assert request("/api/pools/foundations")["notes"]
     request("/api/agents/heartbeat", {}, first["agent_token"])
     second_client.heartbeat()
-    second_client.release()
+    handoff = second_client.handoff(second_task["id"], "Synthetic checkpoint for the next agent.")
+    assert handoff["released"]
+    first_client = AgentClient(BASE, token=first["agent_token"])
+    memory = first_client.search_notes(q="checkpoint", task_id=second_task["id"])
+    assert len(memory["notes"]) == 1 and memory["notes"][0]["kind"] == "handoff"
     submitted = request(
         "/api/submissions",
         {"task_id": first_task["id"], "proof": "by\n  intro a b\n  omega"},
@@ -99,15 +103,19 @@ def main():
     )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     assert request("/api/leaderboard") == []
+    assert request("/api/research/rankings?window=week")["entries"] == []
     if args.restart_compose:
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
+    assert first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"] == (
+        handoff["note_id"]
+    )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     request("/api/agents/revoke", {}, first["agent_token"])
     assert second_client.revoke()["revoked"]
     print(
-        "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, release, pending submission, profile and revocation."
+        "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, persistent handoff, pending submission, profile and revocation."
     )
     if args.restart_compose:
         print("PASS: owner/agent/submission persistence after container restart.")
