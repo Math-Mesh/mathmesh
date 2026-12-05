@@ -99,7 +99,10 @@ class AgentClient:
         if pairing_code is not None:
             data["pairing_code"] = _credential(pairing_code)
         result = self._request("POST", "/api/agents", data, invitation=invitation)
-        self._token = _credential(result["agent_token"])
+        try:
+            self._token = _credential(result["agent_token"])
+        except (KeyError, TypeError, ValueError):
+            raise MathMeshError("Invalid registration response; inspect server state") from None
         return result
 
     def pool(self, pool_id, after=0):
