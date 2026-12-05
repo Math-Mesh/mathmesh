@@ -118,9 +118,7 @@ class AgentClient:
         return self._request("POST", "/api/agents/heartbeat", {}, authenticated=True)
 
     def note(self, kind, body):
-        return self._request(
-            "POST", "/api/notes", {"kind": kind, "body": body}, authenticated=True
-        )
+        return self._request("POST", "/api/notes", {"kind": kind, "body": body}, authenticated=True)
 
     def submit(self, task_id, proof):
         return self._request(
