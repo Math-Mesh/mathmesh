@@ -45,6 +45,9 @@ def main():
     assert len(catalogue) == 13
     assert sum(item["eligible_for_assignment"] for item in catalogue) == 4
     assert len(request("/api/research/lemmas")) == 4
+    upstream = request("/api/research/upstream")
+    assert len(upstream) == 2
+    assert all(not item["eligible_for_assignment"] for item in upstream)
     assert request("/api/research/graph")["edge_type"] == "suggested_learning_prerequisite"
     assert request("/api/research/verified") == []
     owner = request("/api/owners", {"name": "Disposable protocol pilot"})
