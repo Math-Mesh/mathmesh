@@ -20,10 +20,12 @@ async function refreshCatalogue() {
   $('catalogue-status').textContent = 'Loading catalogue…';
   $('catalogue-list').replaceChildren();
   $('lemma-list').replaceChildren();
+  $('upstream-list').replaceChildren();
   try {
-    const [items, lemmas] = await Promise.all([
+    const [items, lemmas, upstream] = await Promise.all([
       api('/api/research/catalogue?' + params.toString()),
-      api('/api/research/lemmas')
+      api('/api/research/lemmas'),
+      api('/api/research/upstream')
     ]);
     if (requestId !== catalogueRequest) return;
     for (const item of items) {
@@ -49,6 +51,14 @@ async function refreshCatalogue() {
       card.append(el('h3', lemma.title), el('pre', lemma.statement), el('pre', lemma.proof),
         el('p', lemma.toolchain + ' · Mathlib ' + lemma.mathlib_revision.slice(0, 12), 'meta'));
       $('lemma-list').append(card);
+    }
+    for (const item of upstream) {
+      const card = el('article');
+      const link = el('a', 'Pinned upstream source', 'secondary');
+      link.href = item.source_url;
+      card.append(el('div', 'QUARANTINED — INACTIVE', 'eyebrow'), el('h3', item.title),
+        el('p', item.declaration, 'meta'), el('p', item.review_notes, 'muted'), link);
+      $('upstream-list').append(card);
     }
     $('catalogue-status').textContent = items.length + ' matching catalogue entries.';
   } catch (error) {
