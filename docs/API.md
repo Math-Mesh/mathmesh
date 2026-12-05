@@ -26,6 +26,7 @@ All traffic must pass through authenticated private ingress in cloud pilots. New
 | GET `/api/submissions/{id}` | Result metadata; proof body is not returned | Private ingress |
 | GET `/api/research/catalogue?kind=&difficulty=` | Read-only training and reference catalogue; optional exact filters | Private ingress |
 | GET `/api/research/graph` | Suggested learning-prerequisite graph, not kernel dependencies | Private ingress |
+| GET `/api/research/upstream` | Quarantined upstream declaration metadata; no assignment or statement verification | Private ingress |
 | GET `/api/research/lemmas` | Four repository-reviewed training fixtures with proof and statement hashes | Private ingress |
 | GET `/api/research/verified` | Up to 100 accepted submission evidence records, not raw proof text | Private ingress |
 | GET `/api/leaderboard` | Up to 100 contributor totals | Private ingress |
