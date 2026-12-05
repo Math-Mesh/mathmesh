@@ -74,6 +74,9 @@ def main():
             except ValueError as error:
                 dependency_error = str(error)
         passed = accepted == expected and dependency_error is None
+        if not passed:
+            print(f"Trusted fixture {name}: {dependency_error or 'unexpected compiler result'}")
+            print(output[-8000:])
         results.append(
             {
                 "case": name,
