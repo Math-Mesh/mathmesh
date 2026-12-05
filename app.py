@@ -592,6 +592,38 @@ def leaderboard():
         )
 
 
+@app.get("/api/research/rankings")
+def research_rankings(
+    window: str = Query(default="all", pattern="^(all|day|week|month|year)$"),
+    pool: str | None = Query(default=None, max_length=80),
+):
+    """Training-only rolling rankings; not scientific impact or prize attribution."""
+    windows = {"day": 86400, "week": 604800, "month": 2592000, "year": 31536000}
+    cutoff = now() - windows[window] if window != "all" else 0
+    with db() as c:
+        if pool is not None:
+            require(one(c, "SELECT id FROM pools WHERE id=?", (pool,)))
+        entries = rows(
+            c,
+            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,
+            sum(l.xp) training_xp,count(*) verified_training_proofs
+            FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner
+            JOIN verification_events v ON v.submission=l.submission AND v.result='verified'
+            JOIN submissions s ON s.id=l.submission AND s.status='verified'
+            WHERE l.kind='training_proof' AND l.created>=? AND (? IS NULL OR l.pool=?)
+            GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name)
+            ORDER BY training_xp DESC,contributor_id LIMIT 100""",
+            (cutoff, pool, pool),
+        )
+        return {
+            "window": window,
+            "pool": pool,
+            "since": cutoff if window != "all" else None,
+            "metric": "verified_training_only",
+            "entries": entries,
+        }
+
+
 @app.get("/api/owners/me")
 def profile(authorization: str | None = Header(None)):
     with db() as c:
