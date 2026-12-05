@@ -64,7 +64,9 @@ def test_missing_token_and_no_automatic_retry():
 
 
 def test_no_redirect_and_encoded_cursor():
-    assert NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere.example") is None
+    assert (
+        NoRedirect().redirect_request(None, None, 302, "", {}, "https://elsewhere.example") is None
+    )
     client = AgentClient("http://localhost:8080")
     client._opener = FakeOpener([{}])
     client.pool("alpha/beta", after=4)
