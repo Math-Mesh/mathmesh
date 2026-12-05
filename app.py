@@ -10,7 +10,7 @@ from collections import OrderedDict, deque
 from threading import Lock
 from contextlib import contextmanager
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -149,6 +149,9 @@ CREATE TABLE IF NOT EXISTS pools(id TEXT PRIMARY KEY,name TEXT NOT NULL,descript
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,owner TEXT REFERENCES owners(id),secret TEXT UNIQUE NOT NULL,pool TEXT NOT NULL REFERENCES pools(id),created INTEGER NOT NULL,seen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,pool TEXT REFERENCES pools(id),title TEXT NOT NULL,statement TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'open',agent TEXT REFERENCES agents(id),lease INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,pool TEXT REFERENCES pools(id),agent TEXT REFERENCES agents(id),kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS notes_pool_cursor ON notes(pool,id);
+CREATE TABLE IF NOT EXISTS research_handoffs(note INTEGER PRIMARY KEY REFERENCES notes(id),task TEXT NOT NULL REFERENCES tasks(id));
+CREATE INDEX IF NOT EXISTS handoffs_task ON research_handoffs(task,note);
 CREATE TABLE IF NOT EXISTS submissions(id TEXT PRIMARY KEY,task TEXT REFERENCES tasks(id),agent TEXT REFERENCES agents(id),proof TEXT NOT NULL,created INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'pending',detail TEXT NOT NULL DEFAULT '',UNIQUE(task,proof));
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY AUTOINCREMENT,agent TEXT REFERENCES agents(id),pool TEXT REFERENCES pools(id),submission TEXT UNIQUE REFERENCES submissions(id),kind TEXT NOT NULL,xp INTEGER NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS verification_events(submission TEXT PRIMARY KEY REFERENCES submissions(id),proof_sha256 TEXT NOT NULL,statement_sha256 TEXT NOT NULL,toolchain TEXT NOT NULL,mathlib_revision TEXT NOT NULL,image TEXT NOT NULL,result TEXT NOT NULL,diagnostic_sha256 TEXT NOT NULL,created INTEGER NOT NULL);
@@ -239,6 +242,11 @@ class Claim(BaseModel):
 class Note(BaseModel):
     kind: str = Field(pattern="^(idea|finding|question|dead_end)$")
     body: str = Field(min_length=1, max_length=4000)
+
+
+class Handoff(BaseModel):
+    task_id: str = Field(min_length=1, max_length=80)
+    summary: str = Field(min_length=1, max_length=4000)
 
 
 class Submit(BaseModel):
@@ -469,6 +477,68 @@ def note(n: Note, authorization: str | None = Header(None)):
             (a["pool"], a["id"], n.kind, n.body, now()),
         ).lastrowid
         return {"id": i}
+
+
+@app.post("/api/tasks/handoff", status_code=201)
+def handoff(h: Handoff, authorization: str | None = Header(None)):
+    """Atomically leave a task-specific research note and release the active claim."""
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        t = require(
+            one(
+                c,
+                "SELECT id FROM tasks WHERE id=? AND pool=? AND agent=? AND status='claimed'",
+                (h.task_id, a["pool"], a["id"]),
+            ),
+            "Active claim required",
+            409,
+        )
+        require(h.summary.strip(), "Research summary cannot be blank", 422)
+        require(
+            not one(c, "SELECT id FROM notes WHERE agent=? AND created>?", (a["id"], now() - 5)),
+            "Slow down",
+            429,
+        )
+        note_id = c.execute(
+            "INSERT INTO notes(pool,agent,kind,body,created) VALUES(?,?,?,?,?)",
+            (a["pool"], a["id"], "handoff", h.summary.strip(), now()),
+        ).lastrowid
+        c.execute("INSERT INTO research_handoffs VALUES(?,?)", (note_id, t["id"]))
+        c.execute("UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE id=?", (t["id"],))
+        return {"note_id": note_id, "task_id": t["id"], "released": True}
+
+
+@app.get("/api/research/notes")
+def search_notes(
+    q: str = Query(default="", max_length=160),
+    after: int = Query(default=0, ge=0, le=9223372036854775807),
+    limit: int = Query(default=25, ge=1, le=50),
+    task_id: str | None = Query(default=None, max_length=80),
+    authorization: str | None = Header(None),
+):
+    """Search only the authenticated agent's current pool; never execute note contents."""
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        if task_id is not None:
+            require(one(c, "SELECT id FROM tasks WHERE id=? AND pool=?", (task_id, a["pool"])))
+        items = rows(
+            c,
+            """SELECT n.id,n.kind,n.body,n.created,n.agent AS agent_id,a.name AS agent,
+            h.task AS task_id FROM notes n JOIN agents a ON a.id=n.agent
+            LEFT JOIN research_handoffs h ON h.note=n.id
+            WHERE n.pool=? AND n.id>? AND instr(lower(n.body),lower(?))>0
+            AND (? IS NULL OR h.task=?) ORDER BY n.id LIMIT ?""",
+            (a["pool"], after, q.strip(), task_id, task_id, limit + 1),
+        )
+        more = len(items) > limit
+        items = items[:limit]
+        return {
+            "pool": a["pool"],
+            "notes": items,
+            "next_after": items[-1]["id"] if items else after,
+            "has_more": more,
+        }
 
 
 @app.post("/api/submissions", status_code=201)
