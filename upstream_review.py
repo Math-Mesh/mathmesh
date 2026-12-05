@@ -57,7 +57,7 @@ def public_records():
             "title": item["title"],
             "declaration": item["declaration"],
             "historical_category": item["upstream_category"],
-            "source_url": f'{UPSTREAM}/blob/{data["revision"]}/{item["path"]}',
+            "source_url": f"{UPSTREAM}/blob/{data['revision']}/{item['path']}",
             "source_blob_sha": item["blob_sha"],
             "source_revision": data["revision"],
             "original_source": item["original_source"],
