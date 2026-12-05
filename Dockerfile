@@ -4,6 +4,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt && useradd --uid 10001 --create-home mesh
 COPY app.py join.txt research_catalogue.py ./
 COPY research ./research
+COPY verification/training.json ./verification/training.json
 COPY static ./static
 COPY scripts/backup_db.py ./scripts/backup_db.py
 RUN mkdir /app/data && chown mesh:mesh /app/data
