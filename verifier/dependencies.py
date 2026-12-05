@@ -2,9 +2,7 @@
 
 import re
 
-MARKER = re.compile(
-    r"^.*?info: MATHMESH_(DEP_BEGIN|DEP_END|TYPE_DEP|PROOF_DEP)(?: (.+))?$"
-)
+MARKER = re.compile(r"^(?:.*?info: )?MATHMESH_(DEP_BEGIN|DEP_END|TYPE_DEP|PROOF_DEP)(?: (.+))?$")
 
 
 def parse_dependencies(output):
