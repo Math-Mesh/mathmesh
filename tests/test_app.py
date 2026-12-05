@@ -31,6 +31,9 @@ def test_lifecycle():
     assert len(refs) == 3
     assert all(not item["eligible_for_assignment"] for item in refs)
     assert len(c.get("/api/research/lemmas").json()) == 4
+    upstream = c.get("/api/research/upstream").json()
+    assert len(upstream) == 2
+    assert all(not item["eligible_for_assignment"] for item in upstream)
     assert c.get("/api/research/graph").json()["edge_type"] == "suggested_learning_prerequisite"
     o = post("/api/owners", {"name": "Test Lab"}, expected=201)
     k = o["owner_token"]
