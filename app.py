@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from research_catalogue import catalogue, graph, training_lemmas
+from upstream_review import public_records
 
 ROOT = Path(__file__).resolve().parent
 DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
@@ -280,6 +281,11 @@ def research_catalogue(kind: str | None = None, difficulty: str | None = None):
 @app.get("/api/research/graph")
 def research_graph():
     return graph()
+
+
+@app.get("/api/research/upstream")
+def research_upstream():
+    return public_records()
 
 
 @app.get("/api/research/lemmas")
