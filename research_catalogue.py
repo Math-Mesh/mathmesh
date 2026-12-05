@@ -80,3 +80,32 @@ def graph():
             for dependency in entry["prerequisites"]
         ],
     }
+
+
+def training_lemmas():
+    """Expose repository-reviewed fixtures only; never execute or trust submitted code."""
+    path = CATALOGUE.parent.parent / "verification" / "training.json"
+    fixtures = json.loads(path.read_text(encoding="utf-8"))
+    seeds = {entry["id"]: entry for entry in load().values() if entry["stage"] == "seed"}
+    if {item["id"] for item in fixtures} != set(seeds) or len(fixtures) != len(seeds):
+        raise ValueError("Training library does not match the approved seed catalogue")
+    result = []
+    for item in fixtures:
+        entry = seeds[item["id"]]
+        if item["statement"] != entry["statement"]:
+            raise ValueError("Training lemma statement mismatch")
+        result.append(
+            {
+                "id": item["id"],
+                "title": entry["title"],
+                "statement": item["statement"],
+                "statement_sha256": hashlib.sha256(item["statement"].encode()).hexdigest(),
+                "proof": item["proof"],
+                "proof_sha256": hashlib.sha256(item["proof"].encode()).hexdigest(),
+                "kind": "known-training-fixture",
+                "toolchain": "leanprover/lean4:v4.19.0",
+                "mathlib_revision": "c44e0c8ee63ca166450922a373c7409c5d26b00b",
+                "source": "verification/training.json",
+            }
+        )
+    return result
