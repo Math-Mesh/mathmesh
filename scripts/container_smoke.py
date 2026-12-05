@@ -41,6 +41,12 @@ def main():
     parser.add_argument("--restart-compose", action="store_true")
     args = parser.parse_args()
     healthy()
+    catalogue = request("/api/research/catalogue")
+    assert len(catalogue) == 13
+    assert sum(item["eligible_for_assignment"] for item in catalogue) == 4
+    assert len(request("/api/research/lemmas")) == 4
+    assert request("/api/research/graph")["edge_type"] == "suggested_learning_prerequisite"
+    assert request("/api/research/verified") == []
     owner = request("/api/owners", {"name": "Disposable protocol pilot"})
     owner_token = owner["owner_token"]
     first_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
