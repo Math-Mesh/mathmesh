@@ -5,7 +5,7 @@ Explicit calls only; no autonomous execution, provider credentials, retries or t
 
 import json
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 MAX_RESPONSE = 1024 * 1024
@@ -119,6 +119,22 @@ class AgentClient:
 
     def note(self, kind, body):
         return self._request("POST", "/api/notes", {"kind": kind, "body": body}, authenticated=True)
+
+    def search_notes(self, q="", after=0, limit=25, task_id=None):
+        params = {"q": q, "after": after, "limit": limit}
+        if task_id is not None:
+            params["task_id"] = task_id
+        return self._request(
+            "GET", "/api/research/notes?" + urlencode(params), authenticated=True
+        )
+
+    def handoff(self, task_id, summary):
+        return self._request(
+            "POST",
+            "/api/tasks/handoff",
+            {"task_id": task_id, "summary": summary},
+            authenticated=True,
+        )
 
     def submit(self, task_id, proof):
         return self._request(
