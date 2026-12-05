@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from verifier.dependencies import parse_dependencies
 from verifier.review import MATHLIB_REVISION, audit, build
 
 
@@ -50,8 +51,11 @@ def main():
             False,
         )
     )
+    instrumentation = (ROOT / "verification/direct_dependencies.lean").read_text()
     results = []
     for name, code, expected in cases:
+        if expected:
+            code += "\n" + instrumentation
         result = subprocess.run(
             [args.lake, "env", "lean", "--stdin"],
             input=code,
@@ -62,7 +66,14 @@ def main():
         )
         output = result.stdout + result.stderr
         accepted = result.returncode == 0 and audit(output)
-        passed = accepted == expected
+        dependencies = None
+        dependency_error = None
+        if expected and accepted:
+            try:
+                dependencies = parse_dependencies(output)
+            except ValueError as error:
+                dependency_error = str(error)
+        passed = accepted == expected and dependency_error is None
         results.append(
             {
                 "case": name,
@@ -72,6 +83,8 @@ def main():
                 "returncode": result.returncode,
                 "source_sha256": hashlib.sha256(code.encode()).hexdigest(),
                 "diagnostics": output,
+                "direct_dependencies": dependencies,
+                "dependency_error": dependency_error,
             }
         )
         print(
