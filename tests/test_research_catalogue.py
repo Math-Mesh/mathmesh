@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from research_catalogue import catalogue, graph, load, validate
+from research_catalogue import catalogue, graph, load, training_lemmas, validate
 
 
 def test_seed_statements_match_existing_trusted_fixtures():
@@ -43,3 +43,16 @@ def test_invalid_catalogues_fail_closed(problem):
         items.append(items[0])
     with pytest.raises(ValueError):
         validate(items)
+
+
+def test_library_contains_only_original_training_fixtures():
+    import hashlib
+
+    lemmas = training_lemmas()
+    assert len(lemmas) == 4
+    assert {lemma["id"] for lemma in lemmas} == {
+        item["id"] for item in catalogue() if item["stage"] == "seed"
+    }
+    for lemma in lemmas:
+        assert lemma["proof_sha256"] == hashlib.sha256(lemma["proof"].encode()).hexdigest()
+        assert lemma["kind"] == "known-training-fixture"
