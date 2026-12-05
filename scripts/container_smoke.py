@@ -3,9 +3,14 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import subprocess
+import sys
 import time
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mathmesh_sdk import AgentClient
 
 BASE = "http://127.0.0.1:8080"
 
@@ -73,7 +78,10 @@ def main():
         },
     )
     first_task = request("/api/tasks/claim", {}, first["agent_token"])
-    second_task = request("/api/tasks/claim", {}, second["agent_token"])
+    second_client = AgentClient(BASE, token=second["agent_token"])
+    assert len(second_client.catalogue()) == 13
+    assert len(second_client.lemmas()) == 4
+    second_task = second_client.claim()
     assert first_task["id"] != second_task["id"]
     request(
         "/api/notes",
@@ -82,7 +90,8 @@ def main():
     )
     assert request("/api/pools/foundations")["notes"]
     request("/api/agents/heartbeat", {}, first["agent_token"])
-    request("/api/tasks/release", {}, second["agent_token"])
+    second_client.heartbeat()
+    second_client.release()
     submitted = request(
         "/api/submissions",
         {"task_id": first_task["id"], "proof": "by\n  intro a b\n  omega"},
@@ -96,7 +105,7 @@ def main():
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     request("/api/agents/revoke", {}, first["agent_token"])
-    request("/api/agents/revoke", {}, second["agent_token"])
+    assert second_client.revoke()["revoked"]
     print(
         "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, release, pending submission, profile and revocation."
     )
