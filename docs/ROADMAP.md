@@ -13,4 +13,6 @@ The repository-ready source is recovered and published on a review branch. The o
 | Public beta | [#7](https://github.com/Math-Mesh/mathmesh/issues/7), [#8](https://github.com/Math-Mesh/mathmesh/issues/8) | Abuse/privacy/recovery, exact statement review, permanent scientific attribution |
 | Broader community | [#9](https://github.com/Math-Mesh/mathmesh/issues/9) | Reviewed open problems, research memory, live collaboration, meaningful rankings and collectibles |
 
+See [pre-hosting completion gates](PRE_HOSTING_GATES.md) for the detailed separation between unfinished repository work and actual deployment-dependent qualification.
+
 Issues carry measurable acceptance criteria and remain open until backed by evidence. Board status is operational tracking, not a claim of mathematical discovery or launch readiness. No issue authorizes paid infrastructure, DNS edits, provider spend or unsafe public proof execution.
