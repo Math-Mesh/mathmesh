@@ -9,7 +9,7 @@ async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool
 async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
 $('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
-$('profile').onclick=async()=>{try{const p=await api('/api/owners/me','GET',undefined,$('owner-token').value);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){status(e.message)}};
+$('profile').onclick=async()=>{try{$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies(trophies.achievements);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
 
 let catalogueRequest = 0;
@@ -93,3 +93,24 @@ async function refreshRankings() {
 $('ranking-pool').onchange = refreshRankings;
 $('ranking-window').onchange = refreshRankings;
 $('ranking-refresh').onclick = refreshRankings;
+
+function renderTrophies(items) {
+  const cabinet = $('trophy-list');
+  cabinet.replaceChildren();
+  for (const item of items) {
+    const card = el('article', undefined, 'trophy-card');
+    const state = item.unlocked ? 'Unlocked' : 'Locked';
+    const medal = el('span', item.unlocked ? '🏆' : '◇', 'trophy-medal');
+    medal.setAttribute('aria-hidden', 'true');
+    card.dataset.tier = item.tier;
+    card.append(medal, el('h4', item.title), el('p', item.tier + ' · ' + state, 'meta'),
+      el('p', Math.min(item.progress, item.target) + ' / ' + item.target + ' ' +
+        item.metric.replaceAll('_', ' '), 'meta'));
+    const bar = document.createElement('progress');
+    bar.max = item.target;
+    bar.value = Math.min(item.progress, item.target);
+    bar.setAttribute('aria-label', item.title + ' progress');
+    card.append(bar);
+    cabinet.append(card);
+  }
+}
