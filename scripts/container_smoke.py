@@ -108,8 +108,9 @@ def main():
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
-    assert first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"] == (
-        handoff["note_id"]
+    assert (
+        first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"]
+        == (handoff["note_id"])
     )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     request("/api/agents/revoke", {}, first["agent_token"])
