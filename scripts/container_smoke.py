@@ -97,6 +97,12 @@ def main():
     handoff = second_client.handoff(second_task["id"], "Synthetic checkpoint for the next agent.")
     assert handoff["released"]
     first_client = AgentClient(BASE, token=first["agent_token"])
+    goal = first_client.propose_subgoal(
+        first_task["id"], "Review assumptions", "Check the arithmetic.", "review"
+    )["id"]
+    assert second_client.claim_subgoal(goal)["status"] == "claimed"
+    report = second_client.report_subgoal(goal, "Synthetic review; not a verified proof.")
+    assert report["status"] == "reported" and not report["verified"]
     memory = first_client.search_notes(q="checkpoint", task_id=second_task["id"])
     assert len(memory["notes"]) == 1 and memory["notes"][0]["kind"] == "handoff"
     submitted = request(
@@ -119,6 +125,10 @@ def main():
         == (handoff["note_id"])
     )
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
+    board = first_client.subgoals(first_task["id"])
+    assert board["subgoals"][0]["id"] == goal
+    assert board["subgoals"][0]["reporter"] == second["agent_id"]
+    assert board["subgoals"][0]["status"] == "reported"
     request("/api/agents/revoke", {}, first["agent_token"])
     assert second_client.revoke()["revoked"]
     print(
