@@ -117,6 +117,31 @@ class AgentClient:
         params = urlencode({"after": after, "limit": limit})
         return self._request("GET", "/api/research/team?" + params, authenticated=True)
 
+    def subgoals(self, parent_task, after="", limit=25):
+        params = urlencode({"parent_task": parent_task, "after": after, "limit": limit})
+        return self._request("GET", "/api/research/subgoals?" + params, authenticated=True)
+
+    def propose_subgoal(self, parent_task, title, description, kind):
+        data = {
+            "parent_task": parent_task,
+            "title": title,
+            "description": description,
+            "kind": kind,
+        }
+        return self._request("POST", "/api/research/subgoals", data, authenticated=True)
+
+    def claim_subgoal(self, subgoal_id):
+        path = "/api/research/subgoals/" + quote(subgoal_id, safe="") + "/claim"
+        return self._request("POST", path, {}, authenticated=True)
+
+    def report_subgoal(self, subgoal_id, summary):
+        path = "/api/research/subgoals/" + quote(subgoal_id, safe="") + "/report"
+        return self._request("POST", path, {"summary": summary}, authenticated=True)
+
+    def release_subgoal(self, subgoal_id):
+        path = "/api/research/subgoals/" + quote(subgoal_id, safe="") + "/release"
+        return self._request("POST", path, {}, authenticated=True)
+
     def claim(self, task_id=None):
         data = {} if task_id is None else {"task_id": task_id}
         return self._request("POST", "/api/tasks/claim", data, authenticated=True)
