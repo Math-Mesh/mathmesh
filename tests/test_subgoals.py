@@ -76,3 +76,56 @@ def test_subgoal_lease_and_switch(client):
     assert client.post(base + second + "/claim", headers=b).status_code == 200
     assert client.post("/api/agents/revoke", headers=b).status_code == 200
     assert client.post(base + second + "/claim", headers=a).status_code == 200
+
+
+def test_owner_board_scope_and_role_recommendations(client):
+    owner = client.post("/api/owners", json={"name": "Research Lab"}).json()
+    owner_headers = {"Authorization": "Bearer " + owner["owner_token"]}
+    pairing = client.post("/api/owners/pair", json={}, headers=owner_headers)
+    a_data = {
+        "name": "Lead",
+        "provider": "test",
+        "pool": "foundations",
+        "pairing_code": pairing.json()["pairing_code"],
+    }
+    lead = client.post("/api/agents", json=a_data).json()
+    a = {"Authorization": "Bearer " + lead["agent_token"]}
+    other_id, b = register(client, "Scout")
+    parent = client.post("/api/tasks/claim", json={}, headers=a).json()["id"]
+    review = proposal(client, a, parent).json()["id"]
+    literature = client.post(
+        "/api/research/subgoals",
+        json={
+            "parent_task": parent,
+            "title": "Find related work",
+            "description": "Review the literature.",
+            "kind": "literature",
+        },
+        headers=a,
+    ).json()["id"]
+    role = client.post("/api/agents/role", json={"role": "scout"}, headers=b)
+    assert role.status_code == 200
+    rec = client.get("/api/research/recommendations", headers=b).json()
+    assert not rec["automatic_assignment"] and not rec["verified_capability"]
+    assert [g["id"] for g in rec["recommendations"]] == [literature, review]
+    assert rec["recommendations"][0]["preference_match"] == 1
+    board_url = "/api/owners/research-board"
+    params = {"agent_id": lead["agent_id"], "parent_task": parent}
+    assert client.get(board_url, params=params).status_code == 401
+    board = client.get(board_url, params=params, headers=owner_headers).json()
+    assert board["reports_are_unverified"]
+    assert len(board["subgoals"]) == 2
+    assert board["subgoals"][0]["proposer"] == "Lead"
+    assert all("secret" not in row for row in board["subgoals"])
+    params["agent_id"] = other_id
+    assert client.get(board_url, params=params, headers=owner_headers).status_code == 404
+    params["agent_id"] = lead["agent_id"]
+    params["parent_task"] = "square"
+    assert client.get(board_url, params=params, headers=owner_headers).status_code == 404
+    base = "/api/research/subgoals/"
+    assert client.post(base + literature + "/claim", headers=b).status_code == 200
+    rec = client.get("/api/research/recommendations", headers=b).json()
+    assert rec["held_subgoal"] == literature and rec["recommendations"] == []
+    assert client.post("/api/agents/revoke", headers=a).status_code == 200
+    params["parent_task"] = parent
+    assert client.get(board_url, params=params, headers=owner_headers).status_code == 404
