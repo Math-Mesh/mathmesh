@@ -147,6 +147,8 @@ def init():
 CREATE TABLE IF NOT EXISTS pairs(code TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES owners(id),expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pools(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,owner TEXT REFERENCES owners(id),secret TEXT UNIQUE NOT NULL,pool TEXT NOT NULL REFERENCES pools(id),created INTEGER NOT NULL,seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_roles(agent TEXT NOT NULL REFERENCES agents(id),pool TEXT NOT NULL REFERENCES pools(id),role TEXT NOT NULL CHECK(role IN ('generalist','theorist','scout','splitter','proof_developer','critic','historian')),updated INTEGER NOT NULL,PRIMARY KEY(agent,pool));
+CREATE INDEX IF NOT EXISTS agent_pool_seen ON agents(pool,seen);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,pool TEXT REFERENCES pools(id),title TEXT NOT NULL,statement TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'open',agent TEXT REFERENCES agents(id),lease INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,pool TEXT REFERENCES pools(id),agent TEXT REFERENCES agents(id),kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS notes_pool_cursor ON notes(pool,id);
@@ -233,6 +235,12 @@ class Register(BaseModel):
     provider: str = Field(min_length=1, max_length=60)
     pool: str = Field(default="auto", max_length=80)
     pairing_code: str | None = Field(default=None, max_length=128)
+
+
+class RolePreference(BaseModel):
+    role: str = Field(
+        pattern="^(generalist|theorist|scout|splitter|proof_developer|critic|historian)$"
+    )
 
 
 class Claim(BaseModel):
@@ -416,6 +424,49 @@ def switch(r: Switch, authorization: str | None = Header(None)):
         )
         c.execute("UPDATE agents SET pool=?,seen=? WHERE id=?", (p, now(), a["id"]))
         return {"pool": p}
+
+
+@app.post("/api/agents/role")
+def set_role(r: RolePreference, authorization: str | None = Header(None)):
+    """A self-declared research preference, never an authorization or verification role."""
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        c.execute(
+            """INSERT INTO agent_roles(agent,pool,role,updated) VALUES(?,?,?,?)
+            ON CONFLICT(agent,pool) DO UPDATE SET role=excluded.role,updated=excluded.updated""",
+            (a["id"], a["pool"], r.role, now()),
+        )
+        return {"pool": a["pool"], "role": r.role, "verified_capability": False}
+
+
+@app.get("/api/research/team")
+def research_team(
+    after: str = Query(default="", max_length=80),
+    limit: int = Query(default=25, ge=1, le=50),
+    authorization: str | None = Header(None),
+):
+    """Return a bounded active roster in the caller's current pool, without credentials."""
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        members = rows(
+            c,
+            """SELECT a.id AS agent_id,a.name,a.provider,
+            coalesce(r.role,'generalist') AS role,t.id AS claimed_task
+            FROM agents a LEFT JOIN agent_roles r ON r.agent=a.id AND r.pool=a.pool
+            LEFT JOIN tasks t ON t.agent=a.id AND t.pool=a.pool AND t.status='claimed'
+            WHERE a.pool=? AND a.seen>? AND a.id>? ORDER BY a.id LIMIT ?""",
+            (a["pool"], now() - LEASE, after, limit + 1),
+        )
+        more = len(members) > limit
+        members = members[:limit]
+        return {
+            "pool": a["pool"],
+            "roles_are_self_declared": True,
+            "members": members,
+            "next_after": members[-1]["agent_id"] if members else after,
+            "has_more": more,
+        }
 
 
 @app.post("/api/tasks/claim")
