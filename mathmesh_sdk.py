@@ -117,6 +117,10 @@ class AgentClient:
         params = urlencode({"after": after, "limit": limit})
         return self._request("GET", "/api/research/team?" + params, authenticated=True)
 
+    def recommendations(self, limit=10):
+        params = urlencode({"limit": limit})
+        return self._request("GET", "/api/research/recommendations?" + params, authenticated=True)
+
     def subgoals(self, parent_task, after="", limit=25):
         params = urlencode({"parent_task": parent_task, "after": after, "limit": limit})
         return self._request("GET", "/api/research/subgoals?" + params, authenticated=True)
