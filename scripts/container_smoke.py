@@ -81,6 +81,9 @@ def main():
     second_client = AgentClient(BASE, token=second["agent_token"])
     assert len(second_client.catalogue()) == 13
     assert len(second_client.lemmas()) == 4
+    assert second_client.set_role("critic")["role"] == "critic"
+    roster = second_client.team()["members"]
+    assert any(member["role"] == "critic" for member in roster)
     second_task = second_client.claim()
     assert first_task["id"] != second_task["id"]
     request(
@@ -108,6 +111,9 @@ def main():
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
+    trophies = request("/api/owners/achievements", token=owner_token)["achievements"]
+    assert len(trophies) == 5 and not any(item["unlocked"] for item in trophies)
+    assert any(member["role"] == "critic" for member in second_client.team()["members"])
     assert (
         first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"]
         == (handoff["note_id"])
