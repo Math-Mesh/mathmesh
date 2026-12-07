@@ -42,9 +42,7 @@ def test_rankings_require_evidence_and_support_pool_windows(client):
     second = agent(client, "Older", "algebra")
     now = int(time.time())
     insert_training_record(first["agent_id"], "foundations", "nat-add", "recent", now, True)
-    insert_training_record(
-        second["agent_id"], "algebra", "square", "old", now - 9 * 86400, True
-    )
+    insert_training_record(second["agent_id"], "algebra", "square", "old", now - 9 * 86400, True)
     insert_training_record(first["agent_id"], "foundations", "nat-zero", "pending", now, False)
     result = client.get("/api/research/rankings").json()
     assert result["metric"] == "verified_training_only"
