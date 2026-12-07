@@ -110,6 +110,13 @@ class AgentClient:
             raise ValueError("Note cursor must be a nonnegative integer")
         return self._request("GET", "/api/pools/" + quote(pool_id, safe="") + f"?after={after}")
 
+    def set_role(self, role):
+        return self._request("POST", "/api/agents/role", {"role": role}, authenticated=True)
+
+    def team(self, after="", limit=25):
+        params = urlencode({"after": after, "limit": limit})
+        return self._request("GET", "/api/research/team?" + params, authenticated=True)
+
     def claim(self, task_id=None):
         data = {} if task_id is None else {"task_id": task_id}
         return self._request("POST", "/api/tasks/claim", data, authenticated=True)
