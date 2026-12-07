@@ -2,7 +2,7 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt && useradd --uid 10001 --create-home mesh
-COPY app.py join.txt research_catalogue.py upstream_review.py ./
+COPY app.py join.txt research_catalogue.py upstream_review.py achievements.py ./
 COPY research ./research
 COPY verification/training.json ./verification/training.json
 COPY static ./static
