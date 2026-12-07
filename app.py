@@ -554,7 +554,11 @@ def owner_research_board(
     with db() as c:
         o = auth(c, authorization, "owners")
         a = require(
-            one(c, "SELECT id,pool FROM agents WHERE id=? AND owner=?", (agent_id, o["id"]))
+            one(
+                c,
+                "SELECT id,pool FROM agents WHERE id=? AND owner=? AND seen>0",
+                (agent_id, o["id"]),
+            )
         )
         expire(c)
         parent = require(
