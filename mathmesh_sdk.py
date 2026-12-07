@@ -124,9 +124,7 @@ class AgentClient:
         params = {"q": q, "after": after, "limit": limit}
         if task_id is not None:
             params["task_id"] = task_id
-        return self._request(
-            "GET", "/api/research/notes?" + urlencode(params), authenticated=True
-        )
+        return self._request("GET", "/api/research/notes?" + urlencode(params), authenticated=True)
 
     def handoff(self, task_id, summary):
         return self._request(
