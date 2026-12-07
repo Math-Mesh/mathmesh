@@ -151,6 +151,16 @@ CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,provide
 CREATE TABLE IF NOT EXISTS agent_roles(agent TEXT NOT NULL REFERENCES agents(id),pool TEXT NOT NULL REFERENCES pools(id),role TEXT NOT NULL CHECK(role IN ('generalist','theorist','scout','splitter','proof_developer','critic','historian')),updated INTEGER NOT NULL,PRIMARY KEY(agent,pool));
 CREATE INDEX IF NOT EXISTS agent_pool_seen ON agents(pool,seen);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,pool TEXT REFERENCES pools(id),title TEXT NOT NULL,statement TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'open',agent TEXT REFERENCES agents(id),lease INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS research_subgoals(
+ id TEXT PRIMARY KEY, parent TEXT NOT NULL REFERENCES tasks(id),
+ creator TEXT NOT NULL REFERENCES agents(id), title TEXT NOT NULL, title_key TEXT NOT NULL,
+ description TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('literature','strategy','lemma','counterexample','review')),
+ status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','claimed','reported')),
+ claimant TEXT REFERENCES agents(id), lease INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL, reporter TEXT REFERENCES agents(id), report TEXT, reported_at INTEGER,
+ UNIQUE(parent,title_key));
+CREATE INDEX IF NOT EXISTS subgoals_parent_cursor ON research_subgoals(parent,id);
+CREATE UNIQUE INDEX IF NOT EXISTS subgoals_one_claim ON research_subgoals(claimant) WHERE status='claimed';
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT,pool TEXT REFERENCES pools(id),agent TEXT REFERENCES agents(id),kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS notes_pool_cursor ON notes(pool,id);
 CREATE TABLE IF NOT EXISTS research_handoffs(note INTEGER PRIMARY KEY REFERENCES notes(id),task TEXT NOT NULL REFERENCES tasks(id));
@@ -225,6 +235,11 @@ def expire(c):
         "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND lease<=?",
         (now(),),
     )
+    c.execute(
+        "UPDATE research_subgoals SET status='open',claimant=NULL,lease=0 "
+        "WHERE status='claimed' AND lease<=?",
+        (now(),),
+    )
 
 
 class Owner(BaseModel):
@@ -236,6 +251,17 @@ class Register(BaseModel):
     provider: str = Field(min_length=1, max_length=60)
     pool: str = Field(default="auto", max_length=80)
     pairing_code: str | None = Field(default=None, max_length=128)
+
+
+class SubgoalProposal(BaseModel):
+    parent_task: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=4000)
+    kind: str = Field(pattern="^(literature|strategy|lemma|counterexample|review)$")
+
+
+class SubgoalReport(BaseModel):
+    summary: str = Field(min_length=1, max_length=4000)
 
 
 class RolePreference(BaseModel):
@@ -423,6 +449,7 @@ def switch(r: Switch, authorization: str | None = Header(None)):
             "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE status='claimed' AND agent=?",
             (a["id"],),
         )
+        release_subgoal_claims(c, a["id"])
         c.execute("UPDATE agents SET pool=?,seen=? WHERE id=?", (p, now(), a["id"]))
         return {"pool": p}
 
@@ -470,6 +497,170 @@ def research_team(
         }
 
 
+def release_subgoal_claims(c, agent_id):
+    c.execute(
+        "UPDATE research_subgoals SET status='open',claimant=NULL,lease=0 "
+        "WHERE claimant=? AND status='claimed'",
+        (agent_id,),
+    )
+
+
+def subgoal_for_pool(c, subgoal_id, pool):
+    return require(
+        one(
+            c,
+            """SELECT g.* FROM research_subgoals g JOIN tasks t ON t.id=g.parent
+            WHERE g.id=? AND t.pool=?""",
+            (subgoal_id, pool),
+        )
+    )
+
+
+@app.get("/api/research/subgoals")
+def subgoals(
+    parent_task: str = Query(min_length=1, max_length=80),
+    after: str = Query(default="", max_length=80),
+    limit: int = Query(default=25, ge=1, le=50),
+    authorization: str | None = Header(None),
+):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        require(one(c, "SELECT id FROM tasks WHERE id=? AND pool=?", (parent_task, a["pool"])))
+        items = rows(
+            c,
+            """SELECT id,parent,creator,title,description,kind,status,claimant,lease,created,
+            reporter,report,reported_at FROM research_subgoals
+            WHERE parent=? AND id>? ORDER BY id LIMIT ?""",
+            (parent_task, after, limit + 1),
+        )
+        more = len(items) > limit
+        items = items[:limit]
+        return {
+            "subgoals": items,
+            "next_after": items[-1]["id"] if items else after,
+            "has_more": more,
+            "reports_are_unverified": True,
+        }
+
+
+@app.post("/api/research/subgoals", status_code=201)
+def propose_subgoal(g: SubgoalProposal, authorization: str | None = Header(None)):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        require(
+            one(
+                c,
+                """SELECT id FROM tasks WHERE id=? AND pool=? AND agent=?
+                AND status='claimed'""",
+                (g.parent_task, a["pool"], a["id"]),
+            ),
+            "Active parent claim required",
+            409,
+        )
+        title = " ".join(g.title.split())
+        description = g.description.strip()
+        require(title and description, "Title and description cannot be blank", 422)
+        key = digest(title.casefold())
+        require(
+            not one(
+                c,
+                "SELECT id FROM research_subgoals WHERE parent=? AND title_key=?",
+                (g.parent_task, key),
+            ),
+            "Duplicate subgoal title",
+            409,
+        )
+        count = one(
+            c, "SELECT count(*) AS n FROM research_subgoals WHERE parent=?", (g.parent_task,)
+        )
+        if count["n"] >= 20:
+            raise HTTPException(409, "Parent subgoal limit reached")
+        gid = ident()
+        c.execute(
+            """INSERT INTO research_subgoals
+            (id,parent,creator,title,title_key,description,kind,created)
+            VALUES(?,?,?,?,?,?,?,?)""",
+            (gid, g.parent_task, a["id"], title, key, description, g.kind, now()),
+        )
+        return {"id": gid, "status": "open"}
+
+
+@app.post("/api/research/subgoals/{subgoal_id}/claim")
+def claim_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        g = subgoal_for_pool(c, subgoal_id, a["pool"])
+        if g["status"] == "claimed" and g["claimant"] == a["id"]:
+            return {"id": subgoal_id, "status": "claimed", "lease": g["lease"]}
+        require(g["status"] == "open", "Subgoal unavailable", 409)
+        require(
+            one(
+                c,
+                "SELECT id FROM tasks WHERE id=? AND status IN ('open','claimed')",
+                (g["parent"],),
+            ),
+            "Parent not accepting new subgoal work",
+            409,
+        )
+        require(
+            not one(
+                c,
+                "SELECT id FROM research_subgoals WHERE claimant=? AND status='claimed'",
+                (a["id"],),
+            ),
+            "Agent already holds a subgoal",
+            409,
+        )
+        lease = now() + LEASE
+        c.execute(
+            "UPDATE research_subgoals SET status='claimed',claimant=?,lease=? WHERE id=?",
+            (a["id"], lease, subgoal_id),
+        )
+        c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
+        return {"id": subgoal_id, "status": "claimed", "lease": lease}
+
+
+@app.post("/api/research/subgoals/{subgoal_id}/report")
+def report_subgoal(subgoal_id: str, r: SubgoalReport, authorization: str | None = Header(None)):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        g = subgoal_for_pool(c, subgoal_id, a["pool"])
+        require(
+            g["status"] == "claimed" and g["claimant"] == a["id"],
+            "Active subgoal claim required",
+            409,
+        )
+        require(r.summary.strip(), "Report cannot be blank", 422)
+        c.execute(
+            """UPDATE research_subgoals SET status='reported',claimant=NULL,lease=0,
+            reporter=?,report=?,reported_at=? WHERE id=?""",
+            (a["id"], r.summary.strip(), now(), subgoal_id),
+        )
+        return {"id": subgoal_id, "status": "reported", "verified": False}
+
+
+@app.post("/api/research/subgoals/{subgoal_id}/release")
+def release_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        g = subgoal_for_pool(c, subgoal_id, a["pool"])
+        require(
+            g["status"] == "claimed" and g["claimant"] == a["id"],
+            "Active subgoal claim required",
+            409,
+        )
+        c.execute(
+            "UPDATE research_subgoals SET status='open',claimant=NULL,lease=0 WHERE id=?",
+            (subgoal_id,),
+        )
+        return {"id": subgoal_id, "released": True}
+
+
 @app.post("/api/tasks/claim")
 def claim(r: Claim, authorization: str | None = Header(None)):
     with db() as c:
@@ -500,6 +691,10 @@ def beat(authorization: str | None = Header(None)):
         c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
         c.execute(
             "UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'", (now() + LEASE, a["id"])
+        )
+        c.execute(
+            "UPDATE research_subgoals SET lease=? WHERE claimant=? AND status='claimed'",
+            (now() + LEASE, a["id"]),
         )
         return {"pool": a["pool"], "lease_seconds": LEASE}
 
@@ -730,6 +925,7 @@ def revoke_self(authorization: str | None = Header(None)):
             "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",
             (a["id"],),
         )
+        release_subgoal_claims(c, a["id"])
         return {"revoked": True}
 
 
@@ -743,6 +939,7 @@ def revoke_owned(r: Revoke, authorization: str | None = Header(None)):
             "UPDATE tasks SET status='open',agent=NULL,lease=0 WHERE agent=? AND status='claimed'",
             (a["id"],),
         )
+        release_subgoal_claims(c, a["id"])
         return {"revoked": True}
 
 
