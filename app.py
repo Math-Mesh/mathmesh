@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
 
@@ -672,6 +673,16 @@ def research_rankings(
             "since": cutoff if window != "all" else None,
             "metric": "verified_training_only",
             "entries": entries,
+        }
+
+
+@app.get("/api/owners/achievements")
+def owner_achievements(authorization: str | None = Header(None)):
+    with db() as c:
+        o = auth(c, authorization, "owners")
+        return {
+            "scope": "verified_training_only",
+            "achievements": training_achievements(c, o["id"]),
         }
 
 
