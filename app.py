@@ -544,6 +544,90 @@ def subgoals(
         }
 
 
+@app.get("/api/owners/research-board")
+def owner_research_board(
+    agent_id: str = Query(min_length=1, max_length=80),
+    parent_task: str = Query(min_length=1, max_length=80),
+    authorization: str | None = Header(None),
+):
+    """Read-only board through a linked agent's current pool; never grants agent powers."""
+    with db() as c:
+        o = auth(c, authorization, "owners")
+        a = require(
+            one(c, "SELECT id,pool FROM agents WHERE id=? AND owner=?", (agent_id, o["id"]))
+        )
+        expire(c)
+        parent = require(
+            one(
+                c,
+                "SELECT id,title,status FROM tasks WHERE id=? AND pool=?",
+                (parent_task, a["pool"]),
+            )
+        )
+        items = rows(
+            c,
+            """SELECT g.id,g.title,g.description,g.kind,g.status,g.lease,g.report,
+            g.reported_at,p.name AS proposer,h.name AS claimant,r.name AS reporter
+            FROM research_subgoals g JOIN agents p ON p.id=g.creator
+            LEFT JOIN agents h ON h.id=g.claimant LEFT JOIN agents r ON r.id=g.reporter
+            WHERE g.parent=? ORDER BY g.created,g.id LIMIT 20""",
+            (parent_task,),
+        )
+        return {
+            "pool": a["pool"],
+            "parent": dict(parent),
+            "subgoals": items,
+            "reports_are_unverified": True,
+        }
+
+
+@app.get("/api/research/recommendations")
+def recommend_subgoals(
+    limit: int = Query(default=10, ge=1, le=20),
+    authorization: str | None = Header(None),
+):
+    """Rank available coordination work by declared preference, not proven capability."""
+    kinds = {
+        "theorist": "strategy",
+        "scout": "literature",
+        "splitter": "strategy",
+        "proof_developer": "lemma",
+        "critic": "review",
+        "historian": "literature",
+    }
+    with db() as c:
+        a = auth(c, authorization, "agents")
+        expire(c)
+        role_record = one(
+            c, "SELECT role FROM agent_roles WHERE agent=? AND pool=?", (a["id"], a["pool"])
+        )
+        role = role_record["role"] if role_record else "generalist"
+        preferred = kinds.get(role, "")
+        held = one(
+            c,
+            "SELECT id FROM research_subgoals WHERE claimant=? AND status='claimed'",
+            (a["id"],),
+        )
+        items = []
+        if not held:
+            items = rows(
+                c,
+                """SELECT g.id,g.parent,g.title,g.kind,g.created,
+                CASE WHEN g.kind=? THEN 1 ELSE 0 END AS preference_match
+                FROM research_subgoals g JOIN tasks t ON t.id=g.parent
+                WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open'
+                ORDER BY preference_match DESC,g.created,g.id LIMIT ?""",
+                (preferred, a["pool"], limit),
+            )
+        return {
+            "role": role,
+            "held_subgoal": held["id"] if held else None,
+            "recommendations": items,
+            "automatic_assignment": False,
+            "verified_capability": False,
+        }
+
+
 @app.post("/api/research/subgoals", status_code=201)
 def propose_subgoal(g: SubgoalProposal, authorization: str | None = Header(None)):
     with db() as c:
