@@ -100,6 +100,8 @@ def main():
     goal = first_client.propose_subgoal(
         first_task["id"], "Review assumptions", "Check the arithmetic.", "review"
     )["id"]
+    suggestions = second_client.recommendations()["recommendations"]
+    assert suggestions[0]["id"] == goal and suggestions[0]["preference_match"] == 1
     assert second_client.claim_subgoal(goal)["status"] == "claimed"
     report = second_client.report_subgoal(goal, "Synthetic review; not a verified proof.")
     assert report["status"] == "reported" and not report["verified"]
@@ -129,6 +131,12 @@ def main():
     assert board["subgoals"][0]["id"] == goal
     assert board["subgoals"][0]["reporter"] == second["agent_id"]
     assert board["subgoals"][0]["status"] == "reported"
+    from urllib.parse import urlencode
+
+    params = urlencode({"agent_id": first["agent_id"], "parent_task": first_task["id"]})
+    owner_board = request("/api/owners/research-board?" + params, token=owner_token)
+    assert owner_board["subgoals"][0]["reporter"] == "Synthetic pilot B"
+    assert owner_board["reports_are_unverified"]
     request("/api/agents/revoke", {}, first["agent_token"])
     assert second_client.revoke()["revoked"]
     print(
