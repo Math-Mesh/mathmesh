@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-from fastapi import APIRouter, Header
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS compiler_archives(
@@ -52,6 +51,8 @@ def artifact(submission, source, diagnostics, image, toolchain, revision):
 
 
 def router(r):
+    from fastapi import APIRouter, Header
+
     api = APIRouter()
 
     @api.get("/api/owners/evidence/{submission}")

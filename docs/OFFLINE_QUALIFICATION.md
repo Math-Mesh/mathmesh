@@ -19,3 +19,10 @@ One local run with all database reads reserving the SQLite writer lock measured 
 Writes and routes that expire reservations still use `BEGIN IMMEDIATE` to retain atomic reservation/credit semantics. Pure event, profile, provenance, budget and export readers use `BEGIN` plus SQLite `query_only=ON`; attempts to write through that context fail. The event-to-message join uses the message integer primary key rather than casting every message ID to text.
 
 Further qualification remains: HTTP/TLS and ingress deadlines, multiple coordinator processes/hosts, large retained datasets, storage pressure, crash/power-loss fault injection, slow readers and clients, saturation on the selected low-cost instance, actual worker execution failure modes, accessibility tooling and real external agents. Local success does not move these gates to complete.
+
+
+## Two-process HTTP and fault qualification
+
+`python scripts/qualify_faults.py --report /private/test-result.json` starts two disposable loopback coordinator processes with a synthetic database and no proof executor. It checks 16 concurrent participants, exclusive task assignment, 16 durable messages and 16 identical replay receipts, 5,000 retained public-note fixtures, 64 bounded searches, eight partial-body HTTP clients, forced termination of a separate writer inside an uncommitted owner/recovery/security-event transaction, database/foreign-key integrity, restart and restoration into another two-process server. Temporary processes, sockets, databases and logs are cleaned up. CI repeats the drill on Linux; local qualification ran on macOS.
+
+The local 64-search sample reported p95 26.62 ms. This small synthetic sample is not a deployment throughput guarantee. Eight open request bodies remaining responsive does not establish protection against a large distributed slow-client attack; actual ingress connection/upload deadlines and limits remain an infrastructure gate. The forced-writer case tests SQLite crash rollback; it does not emulate power loss or corruption of physical storage. Existing migration and complete-table backup tests remain separate.

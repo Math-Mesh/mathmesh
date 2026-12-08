@@ -32,6 +32,7 @@ jobs:
           "$RUNNER_TEMP/mcp-reference/bin/pip" install --require-hashes -r requirements-conformance.txt
           "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_mcp_client.py --agent-python "$(command -v python)"
       - run: python scripts/qualify_concurrency.py
+      - run: python scripts/qualify_faults.py
       - run: ruff check . && ruff format --check .
       - run: python scripts/check_repository.py
       - run: node --check static/app.js
