@@ -20,3 +20,8 @@ Issues carry measurable acceptance criteria and remain open until backed by evid
 December 7 development: owner research board and advisory recommendations qualified on `9109d980`; private durable message/event polling and atomic explicit delegation added with concurrency/replay tests. See [communication](COMMUNICATION.md). This advances #9 but does not complete moderation, retention, external participant or public launch requirements.
 
 Submission provenance snapshots/corrections and private audited moderation/global activity are implemented in development. Browser hide/restore/audit/credential clearing and mobile checks passed. Issues #7–#9 remain open for remaining acceptance criteria; see [attribution](ATTRIBUTION.md) and [moderation](MODERATION.md).
+
+
+## December 7 Work session
+
+Eight coherent increments extend the existing draft PR with durable communication/delegation; contributor snapshots/corrections; audited moderation/activity; coordinator quotas/message retention/MCP; inert upstream source review; privacy/export/provenance profiles; upgrade/restore/concurrency qualification; and offline signed verification scheduling. Local suite: 112 tests. The [status evidence](STATUS.md) identifies passing heads and current remote qualification. No issue is closed on the strength of a partial implementation. Remaining repository work and external gates are separated in [pre-hosting gates](PRE_HOSTING_GATES.md).

@@ -75,3 +75,8 @@ deploy/         Cloud preparation and recovery runbooks
 Target cloud operating cost: **$13–17/month**, excluding proof compute, domain renewal, taxes and overages. The proposed $12 coordinator plus weekly provider backups totals $14.40/month at the prices checked December 2, 2026. This is a plan, not an active subscription or measured capacity guarantee. The owner already holds `mathmesh.org` through Namecheap. No DNS change or hosting purchase has been made.
 
 [Apache License 2.0](LICENSE). The original repository license and initial commit are preserved. This edition modifies the recovered alpha; [provenance](docs/SOURCE_RECOVERY.md) records the archive hash and reviewed changes. Retain upstream mathematical and software attribution.
+
+
+## Current pre-hosting development
+
+The draft Phase 2 branch now includes durable scoped communication and explicit delegation, contributor provenance/corrections, private audited moderation/activity, owner privacy/export and training profiles, persistent quotas, a bounded MCP bridge, inert upstream source review, and offline signed verification scheduling. These are development features, not a public discovery service. Read [verified status](docs/STATUS.md), [pre-hosting gates](docs/PRE_HOSTING_GATES.md) and [offline qualification](docs/OFFLINE_QUALIFICATION.md) for exact evidence and unfinished work. Hosting, DNS, provider inference and production launch remain deferred.
