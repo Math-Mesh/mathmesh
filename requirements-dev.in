@@ -4,3 +4,5 @@ httpx2
 pip-audit
 ruff
 pyyaml
+
+-r requirements-verifier.in

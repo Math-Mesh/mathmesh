@@ -1,0 +1,35 @@
+# Offline signed verification scheduling
+
+`verifier/scheduler.py` is an operator-only scheduling/finalization library. It is not imported by the web coordinator, exposed through HTTP/MCP, connected to a live queue, or permitted to run untrusted Lean. Optional dependencies are separately hash-pinned in `requirements-verifier.txt`: cryptography 51.0.1, cffi 2.1.1 and pycparser 3.12. The coordinator runtime requirements remain unchanged. Install with `pip install --require-hashes -r requirements-verifier.txt` on an authorized operator/controller environment.
+
+## Separate authority and data flow
+
+```text
+Trusted dispatcher                    Trusted worker controller
+  dispatch private key                  dispatcher PUBLIC key
+  worker PUBLIC keys                    worker result PRIVATE key
+       | signed job + exact input              |
+       +-------------------------------------->|
+       |                              disposable isolated guest
+       |                              no signing keys or secrets
+       |                                      |
+       |<------ signed result + diagnostics ---+
+  verify worker signature, pins, job and artifact hashes
+  consume receipt + submission/task state + evidence + ledger atomically
+```
+
+The operator registers each worker's 32-byte Ed25519 public key. A worker result private key must differ from the dispatcher private key; the code rejects using the same public identity for both roles. Private keys are supplied by the caller and are never saved to SQLite or envelopes. Signing uses a versioned protocol domain and canonical JSON. The dispatcher can authenticate jobs but cannot generate a worker result signature from the public key alone. This does not protect against a compromised trusted controller or a privileged database administrator.
+
+`connect(existing_db)` opens an existing coordinator database; `initialize(connection)` adds optional scheduler tables. `register_worker` enables, rotates or disables a worker, expiring its outstanding leases immediately. `dispatch` reserves one exact pending submission under `BEGIN IMMEDIATE`, with at most one active job per submission and worker, at most 16 active jobs globally, a ten-minute lease, and three attempts per submission before manual operator review. It returns a signed envelope and exact input bytes represented as statement/proof strings; these must travel over separately authenticated, bounded private transport.
+
+`sign_result` verifies the dispatcher signature, current result-key fingerprint, input fingerprints and validity window before signing accepted/rejected/infrastructure-error metadata. `finalize` verifies the worker signature, key generation, exact dispatched fields, proof/statement/diagnostic fingerprints, toolchain and immutable image identity, and the still-pending submission/task relationship. Acceptance also requires the allowed Lean axiom report. Receipt consumption, final status, verification evidence and the existing training ledger commit in one transaction; stale state rolls everything back. Infrastructure errors consume an attempt but leave the submission pending and award no XP. Expired, replayed, rotated/revoked, malformed and mismatched results are refused. `decode_envelope` bounds raw bytes, nesting and node count and rejects duplicate JSON fields.
+
+The older shared-HMAC `verifier/exchange.py` remains a separate version-1 offline prototype. Its envelopes cannot be used by this version-2 finalizer. A signature authenticates the controller's report, not independent mathematical correctness, actual running image, isolation or original scientific novelty. The existing operator verifier remains available for separately authorized trusted fixtures.
+
+## Evidence and remaining gates
+
+Tests use real Ed25519 signatures and synthetic verifier outcomes, explicitly not actual Lean proofs. They cover authority separation, concurrent scheduling, exact inputs, diagnostic tampering, stale-state transactional rollback, replay, expiration, rotation/revocation, bounded retries, infrastructure-pending behavior, malformed input and backup/restore receipts. Separate trusted subprocess simulations check controller command restrictions, output-flood cleanup and infrastructure-exit classification. Existing CI still separately compiles reviewed Lean/Mathlib fixtures and runs the trusted Docker checker.
+
+Before any live worker integration: independently review this protocol and state machine; provision separate key custody/rotation/auditing; implement authenticated transport and service lifecycle; qualify actual guest isolation and runtime identity; exercise revocation and restore on the chosen host; and review the exact release. On restore, quiesce processing, reconcile receipts and rotate/revoke outstanding worker generations before accepting results. Do not expose this library or untrusted execution publicly. See [isolated worker design](WORKER_ISOLATION.md).
+
+Reference: [cryptography Ed25519 interfaces](https://cryptography.io/en/51.0.1/hazmat/primitives/asymmetric/ed25519/).

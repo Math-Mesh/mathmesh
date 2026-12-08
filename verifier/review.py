@@ -2,6 +2,7 @@
 """Operator-run alpha verifier. Requires a prebuilt trusted Docker image; no socket in web app."""
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import os
 import re
@@ -166,9 +167,9 @@ def check(code, image):
         return process.returncode == 0 and audit(text), text[-3000:]
 
 
-def apply_result(c, s, ok, detail, image):
+def apply_result(c, s, ok, detail, image, manage_transaction=True):
     """Persist a result and its training credit atomically; stale reviews never award credit."""
-    with c:
+    with c if manage_transaction else nullcontext():
         changed = c.execute(
             "UPDATE submissions SET status=?,detail=? WHERE id=? AND status='pending'",
             ("verified" if ok else "rejected", detail, s["id"]),

@@ -1,0 +1,212 @@
+"""Real signature/transaction tests with synthetic verification outcomes; no Lean execution."""
+
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+import json
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import app as coordinator
+from tests.test_security import pending
+from verifier import scheduler as queue
+
+IMAGE = "sha256:" + "a" * 64
+DIAGNOSTICS = "'mesh_target' does not depend on any axioms"
+INSTANT = 100000
+
+
+@pytest.fixture
+def signing(client):
+    _, _, submitted = pending(client)
+    dispatcher = Ed25519PrivateKey.generate()
+    worker = Ed25519PrivateKey.generate()
+    with queue.connect(coordinator.DB) as c:
+        queue.initialize(c)
+        queue.register_worker(c, "worker", worker.public_key().public_bytes_raw())
+    return submitted["submission_id"], dispatcher, worker
+
+
+def dispatched(dispatcher):
+    with queue.connect(coordinator.DB) as c:
+        return queue.dispatch(c, "worker", dispatcher, IMAGE, INSTANT)
+
+
+def result(job, dispatcher, worker, outcome="accepted", diagnostics=DIAGNOSTICS, instant=INSTANT):
+    return queue.sign_result(
+        job["job"],
+        dispatcher.public_key(),
+        worker,
+        job["statement"],
+        job["proof"],
+        outcome,
+        diagnostics,
+        instant,
+    )
+
+
+def test_separate_signatures_finalize_once_and_preserve_snapshot(client, signing):
+    sid, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    envelope = result(job, dispatcher, worker)
+    with queue.connect(coordinator.DB) as c:
+        assert queue.finalize(c, envelope, DIAGNOSTICS, INSTANT)["outcome"] == "accepted"
+        assert (
+            c.execute("SELECT status FROM submissions WHERE id=?", (sid,)).fetchone()[0]
+            == "verified"
+        )
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 1
+        assert c.execute("SELECT count(*) FROM verification_events").fetchone()[0] == 1
+        assert c.execute("SELECT count(*) FROM contribution_manifests").fetchone()[0] == 1
+        with pytest.raises(ValueError, match="consumed"):
+            queue.finalize(c, envelope, DIAGNOSTICS, INSTANT)
+    # A dispatcher can sign jobs but cannot impersonate the worker result authority.
+    forged = queue.seal(envelope["payload"], dispatcher)
+    with queue.connect(coordinator.DB) as c:
+        with pytest.raises(ValueError, match="authority"):
+            queue.finalize(c, forged, DIAGNOSTICS, INSTANT)
+
+
+def test_concurrent_dispatch_has_one_reservation(client, signing):
+    _, dispatcher, worker = signing
+    with queue.connect(coordinator.DB) as c:
+        queue.register_worker(c, "second", worker.public_key().public_bytes_raw())
+
+    def attempt(worker_id):
+        with queue.connect(coordinator.DB) as c:
+            try:
+                return queue.dispatch(c, worker_id, dispatcher, IMAGE, INSTANT)
+            except ValueError:
+                return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ["worker", "second"]))
+    assert sum(r is not None for r in results) == 1
+    with queue.connect(coordinator.DB) as c:
+        assert c.execute("SELECT count(*) FROM signed_jobs WHERE state='leased'").fetchone()[0] == 1
+
+
+def test_diagnostic_tampering_and_stale_state_roll_back_receipt_and_credit(client, signing):
+    sid, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    envelope = result(job, dispatcher, worker)
+    with queue.connect(coordinator.DB) as c:
+        with pytest.raises(ValueError, match="fingerprint"):
+            queue.finalize(c, envelope, "changed", INSTANT)
+        c.execute(
+            "UPDATE tasks SET status='open' WHERE id=(SELECT task FROM submissions WHERE id=?)",
+            (sid,),
+        )
+        c.commit()
+        with pytest.raises(RuntimeError, match="Task no longer"):
+            queue.finalize(c, envelope, DIAGNOSTICS, INSTANT)
+        assert c.execute("SELECT state FROM signed_jobs").fetchone()[0] == "leased"
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM verification_events").fetchone()[0] == 0
+        assert (
+            c.execute("SELECT status FROM submissions WHERE id=?", (sid,)).fetchone()[0]
+            == "pending"
+        )
+
+
+def test_expiry_rotation_and_retry_cap_leave_infrastructure_pending(client, signing):
+    sid, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    old = result(job, dispatcher, worker)
+    replacement = Ed25519PrivateKey.generate()
+    with queue.connect(coordinator.DB) as c:
+        queue.register_worker(c, "worker", replacement.public_key().public_bytes_raw())
+        with pytest.raises(ValueError, match="authority"):
+            queue.finalize(c, old, DIAGNOSTICS, INSTANT)
+        for _ in range(2):
+            attempt = queue.dispatch(c, "worker", dispatcher, IMAGE, INSTANT)
+            envelope = result(
+                attempt,
+                dispatcher,
+                replacement,
+                "infrastructure_error",
+                "Synthetic runtime failure",
+            )
+            queue.finalize(c, envelope, "Synthetic runtime failure", INSTANT)
+        with pytest.raises(ValueError, match="retries"):
+            queue.dispatch(c, "worker", dispatcher, IMAGE, INSTANT)
+        assert (
+            c.execute("SELECT status FROM submissions WHERE id=?", (sid,)).fetchone()[0]
+            == "pending"
+        )
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
+
+
+def test_expired_or_disabled_results_do_not_apply(client, signing):
+    _, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    envelope = result(job, dispatcher, worker)
+    with queue.connect(coordinator.DB) as c:
+        with pytest.raises(ValueError, match="Expired"):
+            queue.finalize(c, envelope, DIAGNOSTICS, INSTANT + 600)
+        queue.register_worker(c, "worker", worker.public_key().public_bytes_raw(), enabled=False)
+        with pytest.raises(ValueError, match="Disabled"):
+            queue.finalize(c, envelope, DIAGNOSTICS, INSTANT)
+        assert c.execute("SELECT count(*) FROM verification_events").fetchone()[0] == 0
+
+
+def test_signed_input_pin_and_axiom_report_checks(client, signing):
+    _, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    with pytest.raises(ValueError, match="Statement"):
+        queue.sign_result(
+            job["job"],
+            dispatcher.public_key(),
+            worker,
+            "False",
+            job["proof"],
+            "accepted",
+            DIAGNOSTICS,
+            INSTANT,
+        )
+    bad = result(job, dispatcher, worker, diagnostics="'mesh_target' depends on axioms: [sorryAx]")
+    with queue.connect(coordinator.DB) as c:
+        with pytest.raises(ValueError, match="axiom"):
+            queue.finalize(c, bad, "'mesh_target' depends on axioms: [sorryAx]", INSTANT)
+    modified = deepcopy(job["job"])
+    modified["payload"]["image_id"] = "mutable-tag"
+    with pytest.raises(ValueError, match="Mutable"):
+        queue.open_signed(modified, dispatcher.public_key(), "job", INSTANT)
+    with queue.connect(coordinator.DB) as c:
+        queue.register_worker(c, "worker", dispatcher.public_key().public_bytes_raw())
+        with pytest.raises(ValueError, match="separate"):
+            queue.dispatch(c, "worker", dispatcher, IMAGE, INSTANT)
+
+
+def test_bounded_decoding_rejects_duplicates_nonfinite_and_deep_input():
+    for raw in [
+        b"x" * 8193,
+        b'{"payload":1,"payload":2}',
+        b"NaN",
+        b"\xff",
+        b"[" * 2000 + b"]" * 2000,
+    ]:
+        with pytest.raises(ValueError):
+            queue.decode_envelope(raw)
+    assert queue.decode_envelope(json.dumps({"example": True}).encode()) == {"example": True}
+
+
+def test_scheduler_receipts_survive_backup_restore(client, signing, tmp_path):
+    from pathlib import Path
+    from scripts.backup_db import backup
+
+    sid, dispatcher, worker = signing
+    job = dispatched(dispatcher)
+    signed = result(job, dispatcher, worker)
+    restored = tmp_path / "restored-scheduler.db"
+    backup(Path(coordinator.DB), restored)
+    with queue.connect(restored) as c:
+        queue.initialize(c)
+        queue.finalize(c, signed, DIAGNOSTICS, INSTANT)
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 1
+        assert (
+            c.execute("SELECT status FROM submissions WHERE id=?", (sid,)).fetchone()[0]
+            == "verified"
+        )
+        with pytest.raises(ValueError, match="consumed"):
+            queue.finalize(c, signed, DIAGNOSTICS, INSTANT)

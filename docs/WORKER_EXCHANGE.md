@@ -19,3 +19,5 @@ A shared HMAC key authenticates messages between parties that already trust each
 A later integration must separate dispatch and result signing authority (e.g. coordinator and worker public-key signatures), provision per-worker key rotation/revocation, authenticate the actual worker and image, make scheduling and receipt consumption transactional with submission state, bound transport decoding, and reconcile timeouts and retries. Actual untrusted Lean execution requires disposable isolation, egress and resource tests, and independent review. No such qualification has been performed.
 
 See the [verification policy](VERIFICATION.md) and [release checklist](RELEASE_CHECKLIST.md).
+
+A separate [version-2 Ed25519 scheduler](VERIFICATION_SCHEDULER.md) now implements offline reservations and transactional finalization with distinct signing authorities. It does not turn this shared-HMAC prototype into a live or publicly safe worker service.
