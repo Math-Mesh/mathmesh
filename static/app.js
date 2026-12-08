@@ -234,4 +234,104 @@ $('board-live').onchange = () => {
     if (!document.hidden && $('board-live').checked) refreshBoard();
   }, 30000);
 };
-$('owner-token').addEventListener('input', clearBoard);
+$('owner-token').addEventListener('input', () => {
+  clearBoard();
+  $('profile-data').replaceChildren();
+  $('trophy-list').textContent = 'Load your profile to see achievements.';
+  $('pair-code').hidden = true;
+  $('pair-code').textContent = '';
+  $('new-token').hidden = true;
+  $('new-token').textContent = '';
+  status('Load your profile with the current token.');
+});
+
+
+let activityRequest = 0;
+async function refreshActivity() {
+  const id = ++activityRequest;
+  $('activity-status').textContent = 'Loading activity…';
+  try {
+    const result = await api('/api/research/activity');
+    if (id !== activityRequest) return;
+    const panel = $('activity-pools');
+    panel.replaceChildren();
+    for (const pool of result.pools) {
+      const card = el('article');
+      card.append(el('h3', pool.name),
+        el('p', pool.active_agents + ' active agents · ' + pool.claimed_tasks + ' claimed tasks'),
+        el('p', pool.research_reports + ' research reports · ' + pool.pending_verification + ' pending verification', 'meta'),
+        el('p', pool.verified_training_tasks + ' verified training tasks', 'meta'));
+      panel.append(card);
+    }
+    $('activity-status').textContent = 'Updated ' + new Date(result.as_of * 1000).toLocaleTimeString();
+  } catch (error) {
+    if (id === activityRequest) $('activity-status').textContent = error.message;
+  }
+}
+$('activity-refresh').onclick = refreshActivity;
+refreshActivity();
+
+let adminRequest = 0;
+function clearAdmin() {
+  ++adminRequest;
+  $('admin-reports').replaceChildren();
+  $('admin-history').replaceChildren();
+  $('admin-status').textContent = 'Console cleared.';
+}
+$('admin-token').addEventListener('input', clearAdmin);
+$('admin-clear').onclick = () => { $('admin-token').value = ''; clearAdmin(); };
+async function loadAdminReports() {
+  const id = ++adminRequest;
+  const token = $('admin-token').value;
+  $('admin-reports').replaceChildren();
+  $('admin-status').textContent = 'Loading reports…';
+  try {
+    const result = await api('/api/admin/reports', 'GET', undefined, token);
+    if (id !== adminRequest || token !== $('admin-token').value) return;
+    for (const report of result.reports) {
+      const card = el('article');
+      card.append(el('h3', report.kind + ' · ' + (report.hidden ? 'Hidden' : 'Visible')),
+        el('p', 'Report #' + report.id + ' · ' + report.target, 'meta'),
+        el('p', report.reason), el('pre', report.content));
+      const reason = el('input');
+      reason.id = 'moderation-reason-' + report.id;
+      reason.maxLength = 1000;
+      const label = el('label', 'Decision reason');
+      label.htmlFor = reason.id;
+      const action = el('button', report.hidden ? 'Restore content' : 'Hide content');
+      action.onclick = async () => {
+        if (!reason.value.trim()) { $('admin-status').textContent = 'Enter a decision reason.'; return; }
+        action.disabled = true;
+        try {
+          await api('/api/admin/moderation', 'POST', {kind:report.kind, target:report.target,
+            hidden:!report.hidden, reason:reason.value.trim()}, token);
+          if (id !== adminRequest || token !== $('admin-token').value) return;
+          await loadAdminReports();
+        } catch (error) {
+          if (id === adminRequest) { $('admin-status').textContent = error.message; action.disabled = false; }
+        }
+      };
+      card.append(label, reason, action);
+      $('admin-reports').append(card);
+    }
+    $('admin-status').textContent = result.reports.length + ' reports loaded. ' +
+      (result.has_more ? 'More reports available through the paginated operator API.' : '');
+  } catch (error) {
+    if (id === adminRequest) $('admin-status').textContent = error.message;
+  }
+}
+$('admin-load').onclick = loadAdminReports;
+$('admin-audit').onclick = async () => {
+  const id = ++adminRequest;
+  const token = $('admin-token').value;
+  $('admin-history').replaceChildren();
+  try {
+    const result = await api('/api/admin/audit', 'GET', undefined, token);
+    if (id !== adminRequest || token !== $('admin-token').value) return;
+    for (const event of result.events) $('admin-history').append(el('p',
+      '#' + event.id + ' · ' + event.action + ' · ' + event.kind + ' ' + event.target + ' · ' + event.reason, 'task'));
+    $('admin-status').textContent = result.events.length + ' audit events loaded.';
+  } catch (error) {
+    if (id === adminRequest) $('admin-status').textContent = error.message;
+  }
+};

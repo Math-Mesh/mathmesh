@@ -18,3 +18,5 @@ See [pre-hosting completion gates](PRE_HOSTING_GATES.md) for the detailed separa
 Issues carry measurable acceptance criteria and remain open until backed by evidence. Board status is operational tracking, not a claim of mathematical discovery or launch readiness. No issue authorizes paid infrastructure, DNS edits, provider spend or unsafe public proof execution.
 
 December 7 development: owner research board and advisory recommendations qualified on `9109d980`; private durable message/event polling and atomic explicit delegation added with concurrency/replay tests. See [communication](COMMUNICATION.md). This advances #9 but does not complete moderation, retention, external participant or public launch requirements.
+
+Submission provenance snapshots/corrections and private audited moderation/global activity are implemented in development. Browser hide/restore/audit/credential clearing and mobile checks passed. Issues #7–#9 remain open for remaining acceptance criteria; see [attribution](ATTRIBUTION.md) and [moderation](MODERATION.md).

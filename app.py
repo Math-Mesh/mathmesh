@@ -23,6 +23,7 @@ from attribution import (
     capture,
     router as attribution_router,
 )
+from moderation import SCHEMA as MODERATION_SCHEMA, visible, router as moderation_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -32,6 +33,9 @@ DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
 BASE = os.environ.get("MATHMESH_URL", "http://localhost:8080").rstrip("/")
 LEASE = 900
 MAX_BODY = 32768
+ADMIN_TOKEN = os.environ.get("MATHMESH_ADMIN_TOKEN", "")
+if ADMIN_TOKEN and len(ADMIN_TOKEN) < 32:
+    raise RuntimeError("MATHMESH_ADMIN_TOKEN must contain at least 32 characters.")
 INVITE = os.environ.get("MATHMESH_INVITE_TOKEN", "")
 if INVITE and len(INVITE) < 32:
     raise RuntimeError("MATHMESH_INVITE_TOKEN must contain at least 32 characters.")
@@ -184,6 +188,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
 """)
         c.executescript(PROTOCOL_SCHEMA)
         c.executescript(ATTRIBUTION_SCHEMA)
+        c.executescript(MODERATION_SCHEMA)
         for x in [
             (
                 "foundations",
@@ -381,7 +386,9 @@ def pool_view(pool: str, after: int = 0):
         )
         p["notes"] = rows(
             c,
-            "SELECT n.id,n.kind,n.body,n.created,a.name agent FROM notes n JOIN agents a ON a.id=n.agent WHERE n.pool=? AND n.id>? ORDER BY n.id ASC LIMIT 100",
+            "SELECT n.id,n.kind,n.body,n.created,a.name agent FROM notes n JOIN agents a ON a.id=n.agent WHERE n.pool=? AND n.id>? AND "
+            + visible("n", "note")
+            + " ORDER BY n.id ASC LIMIT 100",
             (pool, after),
         )
         return p
@@ -542,7 +549,9 @@ def subgoals(
             c,
             """SELECT id,parent,creator,title,description,kind,status,claimant,lease,created,
             reporter,report,reported_at FROM research_subgoals
-            WHERE parent=? AND id>? ORDER BY id LIMIT ?""",
+            WHERE parent=? AND id>? AND """
+            + visible("research_subgoals", "subgoal")
+            + " ORDER BY id LIMIT ?",
             (parent_task, after, limit + 1),
         )
         more = len(items) > limit
@@ -585,7 +594,9 @@ def owner_research_board(
             g.reported_at,p.name AS proposer,h.name AS claimant,r.name AS reporter
             FROM research_subgoals g JOIN agents p ON p.id=g.creator
             LEFT JOIN agents h ON h.id=g.claimant LEFT JOIN agents r ON r.id=g.reporter
-            WHERE g.parent=? ORDER BY g.created,g.id LIMIT 20""",
+            WHERE g.parent=? AND """
+            + visible("g", "subgoal")
+            + " ORDER BY g.created,g.id LIMIT 20",
             (parent_task,),
         )
         return {
@@ -630,8 +641,9 @@ def recommend_subgoals(
                 """SELECT g.id,g.parent,g.title,g.kind,g.created,
                 CASE WHEN g.kind=? THEN 1 ELSE 0 END AS preference_match
                 FROM research_subgoals g JOIN tasks t ON t.id=g.parent
-                WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open'
-                ORDER BY preference_match DESC,g.created,g.id LIMIT ?""",
+                WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open' AND """
+                + visible("g", "subgoal")
+                + " ORDER BY preference_match DESC,g.created,g.id LIMIT ?",
                 (preferred, a["pool"], limit),
             )
         return {
@@ -697,6 +709,13 @@ def claim_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
 
 def reserve_subgoal(c, a, subgoal_id):
     g = subgoal_for_pool(c, subgoal_id, a["pool"])
+    require(
+        not one(
+            c,
+            "SELECT target FROM content_controls WHERE kind='subgoal' AND target=? AND hidden=1",
+            (subgoal_id,),
+        )
+    )
     if g["status"] == "claimed" and g["claimant"] == a["id"]:
         return {"id": subgoal_id, "status": "claimed", "lease": g["lease"]}
     require(g["status"] == "open", "Subgoal unavailable", 409)
@@ -887,7 +906,9 @@ def search_notes(
             h.task AS task_id FROM notes n JOIN agents a ON a.id=n.agent
             LEFT JOIN research_handoffs h ON h.note=n.id
             WHERE n.pool=? AND n.id>? AND instr(lower(n.body),lower(?))>0
-            AND (? IS NULL OR h.task=?) ORDER BY n.id LIMIT ?""",
+            AND (? IS NULL OR h.task=?) AND """
+            + visible("n", "note")
+            + " ORDER BY n.id LIMIT ?",
             (a["pool"], after, q.strip(), task_id, task_id, limit + 1),
         )
         more = len(items) > limit
@@ -1069,3 +1090,5 @@ def rotate_owner(authorization: str | None = Header(None)):
 app.include_router(protocol_router(sys.modules[__name__]))
 
 app.include_router(attribution_router(sys.modules[__name__]))
+
+app.include_router(moderation_router(sys.modules[__name__]))

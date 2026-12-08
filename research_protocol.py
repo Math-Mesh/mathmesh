@@ -1,5 +1,7 @@
 """Durable private research communication. Text is data, never executable instructions."""
 
+from moderation import visible
+
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
 
@@ -114,7 +116,9 @@ def router(r):
             items = r.rows(
                 c,
                 """SELECT e.id,e.actor,e.actor_name,e.kind,e.subject,e.recipient,e.created,
-                m.body,m.task AS task_id FROM research_events e
+                CASE WHEN """
+                + visible("m", "message")
+                + """ THEN m.body ELSE '[Removed by moderation]' END AS body,m.task AS task_id FROM research_events e
                 LEFT JOIN research_messages m ON e.kind='message' AND cast(m.id AS TEXT)=e.subject
                 WHERE e.pool=? AND e.id>? AND (e.recipient IS NULL OR e.recipient=? OR e.actor=?)
                 ORDER BY e.id LIMIT ?""",
@@ -157,7 +161,9 @@ def router(r):
                 c,
                 """SELECT g.id FROM research_subgoals g JOIN tasks t ON t.id=g.parent
                 WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open'
-                ORDER BY (g.kind=?) DESC,g.created,g.id LIMIT 1""",
+                AND """
+                + visible("g", "subgoal")
+                + " ORDER BY (g.kind=?) DESC,g.created,g.id LIMIT 1",
                 (a["pool"], preferred),
             )
             r.require(goal, "No available collaborative work", 409)
