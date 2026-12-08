@@ -31,3 +31,8 @@ HTTP SDK calls run in a bounded short-lived helper process so DNS/header/continu
 Schema changes add tables/indexes/triggers and retain original record bytes. Baseline upgrade, complete-table snapshot/restore, multi-process HTTP, forced uncommitted-writer termination and restart tests provide bounded recovery evidence. Before rollback, stop workers/writers, preserve a complete backup, restore a compatible image/schema snapshot, reconcile receipts and rotate/revoke worker generations; do not drop evidence tables in place. Additive code rollback alone is not proof of operational rollback safety.
 
 Security/privacy review must assess compromised controllers, recovery-key custody, abuse/retention tradeoffs, public-text exposure, withdrawal/publication rights and the limits of per-process ingress controls. Comprehensive assistive-technology and selected-host fault/capacity assessment remain open. No development result overrides owner review or authorizes infrastructure, provider spending, DNS changes or production deployment.
+
+
+## Compiler-output parsing and CodeQL evidence
+
+Dependency-marker and axiom-list parsing uses bounded string operations instead of backtracking expressions on uncontrolled diagnostics. An analyzer can complete successfully while reporting findings, so the workflow also validates actual SARIF and requires zero findings with valid run/result evidence. Missing or unsuccessful analysis cannot qualify a clean scan. Adversarial prefix/oversize tests protect the parser; the existing Lean/container suites must still establish compatibility with actual compiler output. This changes neither proof/axiom policy nor historical evidence.
