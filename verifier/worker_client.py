@@ -53,3 +53,12 @@ class WorkerClient:
             {"envelope": envelope, "diagnostics": diagnostics},
             authenticated=True,
         )
+
+    def receipt(self, packet):
+        """Inspect terminal state after a lost result response; never automatically repeat writes."""
+        return self.http._request(
+            "POST",
+            "/v1/workers/" + self.worker_id + "/receipt",
+            {"job_id": packet["job"]["payload"]["job_id"]},
+            authenticated=True,
+        )

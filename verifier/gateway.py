@@ -163,11 +163,39 @@ def create_app(database, dispatcher_key, image_id, credentials, clock=time.time)
             if value:
                 raise HTTPException(422, "Job request takes no fields")
             try:
+                return scheduler.resume(c, worker, dispatcher_key.public_key(), image_id, instant)
+            except ValueError:
+                pass
+            try:
                 return scheduler.dispatch(c, worker, dispatcher_key, image_id, instant)
             except ValueError:
-                raise HTTPException(
-                    409, "No dispatch available; inspect existing lease or retry budget"
-                ) from None
+                try:
+                    return scheduler.resume(
+                        c, worker, dispatcher_key.public_key(), image_id, instant
+                    )
+                except ValueError:
+                    raise HTTPException(
+                        409, "No dispatch available; inspect lease or retry budget"
+                    ) from None
+
+    @app.post("/v1/workers/{worker}/receipt")
+    async def receipt(worker: str, request: Request):
+        with closing(scheduler.connect(database)) as c:
+            authorize(request, worker, c)
+            value = await frame(request)
+            if (
+                set(value) != {"job_id"}
+                or type(value["job_id"]) is not str
+                or not re.fullmatch(r"[a-f0-9]{32}", value["job_id"])
+            ):
+                raise HTTPException(422, "Invalid receipt identity")
+            stored = c.execute(
+                "SELECT id,state,result_sha256,expires FROM signed_jobs WHERE id=? AND worker=?",
+                (value["job_id"], worker),
+            ).fetchone()
+            if not stored:
+                raise HTTPException(404, "Unknown worker receipt")
+            return dict(stored)
 
     @app.post("/v1/workers/{worker}/result")
     async def result(worker: str, request: Request):

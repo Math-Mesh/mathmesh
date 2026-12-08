@@ -92,7 +92,8 @@ def test_live_gateway_atomic_lease_exact_result_replay_and_archive(setup_gateway
                     lambda _: c.post("/v1/workers/worker/job", json={}, headers=HEADERS), range(2)
                 )
             )
-        assert sorted(r.status_code for r in results) == [200, 409]
+        assert sorted(r.status_code for r in results) == [200, 200]
+        assert results[0].json() == results[1].json()
         packet = next(r.json() for r in results if r.status_code == 200)
         payload = signed(packet, dispatcher, worker)
         assert c.post("/v1/workers/other/result", json=payload, headers=HEADERS).status_code == 401
@@ -172,6 +173,7 @@ def test_worker_client_actual_loopback_http_lifecycle(setup_gateway, outcome):
             IMAGE,
         )
         packet = client.receive(INSTANT)
+        assert client.receive(INSTANT) == packet
         result = client.complete(
             packet,
             outcome,
@@ -179,6 +181,8 @@ def test_worker_client_actual_loopback_http_lifecycle(setup_gateway, outcome):
             INSTANT,
         )
         assert result == {"outcome": outcome, "submission_id": sid}
+        receipt = client.receipt(packet)
+        assert receipt["state"] == outcome and len(receipt["result_sha256"]) == 64
     finally:
         server.should_exit = True
         thread.join(timeout=5)

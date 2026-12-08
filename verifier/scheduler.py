@@ -332,3 +332,30 @@ def finalize(c, envelope, diagnostics, instant):
                 manage_transaction=False,
             )
         return {"outcome": result["outcome"], "submission_id": pending["id"]}
+
+
+def resume(c, worker_id, dispatcher_public, image_id, instant):
+    """Redeliver the exact unexpired lease after a lost transport response; no new attempt."""
+    with transaction(c):
+        stored = c.execute(
+            """SELECT j.*,w.public_key,s.proof,s.status AS submission_status,t.statement,t.status AS task_status,t.agent AS task_agent,s.agent AS submitter
+            FROM signed_jobs j JOIN signed_workers w ON w.id=j.worker AND w.enabled=1
+            JOIN submissions s ON s.id=j.submission JOIN tasks t ON t.id=s.task
+            WHERE j.worker=? AND j.state='leased' AND j.expires>?""",
+            (worker_id, instant),
+        ).fetchone()
+        require(stored, "No resumable lease")
+        envelope = json.loads(stored["envelope"])
+        job = open_signed(envelope, dispatcher_public, "job", instant)
+        require(
+            job["key_id"] == sha256(stored["public_key"]) and job["image_id"] == image_id,
+            "Lease authority/runtime changed",
+        )
+        require(
+            stored["submission_status"] == "pending"
+            and stored["task_status"] == "pending"
+            and stored["task_agent"] == stored["submitter"],
+            "Lease no longer matches pending work",
+        )
+        check_input(job, stored["statement"], stored["proof"])
+        return {"job": envelope, "statement": stored["statement"], "proof": stored["proof"]}
