@@ -24,6 +24,14 @@ from attribution import (
     router as attribution_router,
 )
 from moderation import SCHEMA as MODERATION_SCHEMA, visible, router as moderation_router
+from budgets import (
+    SCHEMA as BUDGET_SCHEMA,
+    ensure_active,
+    charge,
+    work_lease,
+    router as budget_router,
+)
+from retention import SCHEMA as RETENTION_SCHEMA
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -189,6 +197,8 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(PROTOCOL_SCHEMA)
         c.executescript(ATTRIBUTION_SCHEMA)
         c.executescript(MODERATION_SCHEMA)
+        c.executescript(BUDGET_SCHEMA)
+        c.executescript(RETENTION_SCHEMA)
         for x in [
             (
                 "foundations",
@@ -659,6 +669,7 @@ def recommend_subgoals(
 def propose_subgoal(g: SubgoalProposal, authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
+        ensure_active(c, a["id"], now())
         expire(c)
         require(
             one(
@@ -708,6 +719,7 @@ def claim_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
 
 
 def reserve_subgoal(c, a, subgoal_id):
+    ensure_active(c, a["id"], now())
     g = subgoal_for_pool(c, subgoal_id, a["pool"])
     require(
         not one(
@@ -737,7 +749,7 @@ def reserve_subgoal(c, a, subgoal_id):
         "Agent already holds a subgoal",
         409,
     )
-    lease = now() + LEASE
+    lease = work_lease(c, a["id"], now(), LEASE)
     c.execute(
         "UPDATE research_subgoals SET status='claimed',claimant=?,lease=? WHERE id=?",
         (a["id"], lease, subgoal_id),
@@ -751,6 +763,7 @@ def reserve_subgoal(c, a, subgoal_id):
 def report_subgoal(subgoal_id: str, r: SubgoalReport, authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
+        ensure_active(c, a["id"], now())
         expire(c)
         g = subgoal_for_pool(c, subgoal_id, a["pool"])
         require(
@@ -791,6 +804,7 @@ def release_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
 def claim(r: Claim, authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
+        ensure_active(c, a["id"], now())
         expire(c)
         existing = one(c, "SELECT * FROM tasks WHERE status='claimed' AND agent=?", (a["id"],))
         if existing:
@@ -803,7 +817,7 @@ def claim(r: Claim, authorization: str | None = Header(None)):
         require(t, "No available task in pool", 409)
         c.execute(
             "UPDATE tasks SET status='claimed',agent=?,lease=? WHERE id=?",
-            (a["id"], now() + LEASE, t["id"]),
+            (a["id"], work_lease(c, a["id"], now(), LEASE), t["id"]),
         )
         c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
         return dict(one(c, "SELECT * FROM tasks WHERE id=?", (t["id"],)))
@@ -813,14 +827,16 @@ def claim(r: Claim, authorization: str | None = Header(None)):
 def beat(authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
+        ensure_active(c, a["id"], now())
         expire(c)
         c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
         c.execute(
-            "UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'", (now() + LEASE, a["id"])
+            "UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'",
+            (work_lease(c, a["id"], now(), LEASE), a["id"]),
         )
         c.execute(
             "UPDATE research_subgoals SET lease=? WHERE claimant=? AND status='claimed'",
-            (now() + LEASE, a["id"]),
+            (work_lease(c, a["id"], now(), LEASE), a["id"]),
         )
         return {"pool": a["pool"], "lease_seconds": LEASE}
 
@@ -840,6 +856,7 @@ def release(authorization: str | None = Header(None)):
 def note(n: Note, authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
+        ensure_active(c, a["id"], now())
         require(
             not one(c, "SELECT id FROM notes WHERE agent=? AND created>?", (a["id"], now() - 5)),
             "Slow down",
@@ -945,6 +962,7 @@ def submit(s: Submit, authorization: str | None = Header(None)):
             "INSERT INTO submissions(id,task,agent,proof,created) VALUES(?,?,?,?,?)",
             (i, t["id"], a["id"], s.proof, now()),
         )
+        charge(c, a["id"], "submission", now())
         capture(c, i, t, a, s.proof, s.citations, now())
         c.execute("UPDATE tasks SET status='pending',lease=0 WHERE id=?", (t["id"],))
         return {"submission_id": i, "status": "pending"}
@@ -1092,3 +1110,5 @@ app.include_router(protocol_router(sys.modules[__name__]))
 app.include_router(attribution_router(sys.modules[__name__]))
 
 app.include_router(moderation_router(sys.modules[__name__]))
+
+app.include_router(budget_router(sys.modules[__name__]))

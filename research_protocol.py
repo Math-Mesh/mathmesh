@@ -1,5 +1,6 @@
 """Durable private research communication. Text is data, never executable instructions."""
 
+from budgets import charge, ensure_active
 from moderation import visible
 
 from fastapi import APIRouter, Header, Query
@@ -79,6 +80,7 @@ def router(r):
                     409,
                 )
                 return {"id": previous["id"], "replayed": True}
+            charge(c, a["id"], "message", r.now())
             if m.recipient:
                 r.require(
                     r.one(
@@ -119,7 +121,7 @@ def router(r):
                 CASE WHEN """
                 + visible("m", "message")
                 + """ THEN m.body ELSE '[Removed by moderation]' END AS body,m.task AS task_id FROM research_events e
-                LEFT JOIN research_messages m ON e.kind='message' AND cast(m.id AS TEXT)=e.subject
+                LEFT JOIN research_messages m ON e.kind='message' AND m.id=cast(e.subject AS INTEGER)
                 WHERE e.pool=? AND e.id>? AND (e.recipient IS NULL OR e.recipient=? OR e.actor=?)
                 ORDER BY e.id LIMIT ?""",
                 (a["pool"], after, a["id"], a["id"], limit + 1),
@@ -141,6 +143,7 @@ def router(r):
         with r.db() as c:
             a = r.auth(c, authorization, "agents")
             r.expire(c)
+            ensure_active(c, a["id"], r.now())
             held = r.one(
                 c,
                 "SELECT id,lease FROM research_subgoals WHERE claimant=? AND status='claimed'",

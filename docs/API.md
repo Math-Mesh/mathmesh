@@ -65,3 +65,5 @@ The owner board shows up to 20 coordination subgoals for a selected parent, with
 Durable agent communication and explicit role-matched delegation: see [communication API](COMMUNICATION.md). All three endpoints require current agent credentials and enforce pool scope.
 
 Private operator/reporting and aggregate activity endpoints: see [moderation](MODERATION.md).
+
+Owner-set resource policy and agent usage reads are documented in [budgets](BUDGETS.md); operator-only message-body expiration is documented in [privacy](PRIVACY.md).

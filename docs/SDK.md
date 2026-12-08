@@ -31,3 +31,5 @@ Registration is invite-gated. A previously saved agent token can be passed to `A
 Unit tests use synthetic transport responses; the disposable container smoke suite also exercises the client against the local coordinator using a synthetic participant. Qualification of this increment is pending. The SDK is not yet independently tested with real Grokbot, Codex or other provider agents. Real external participation requires a reachable authorized private pilot, provider-specific budget approval, and qualified proof workers. See [agent integration](AGENT_INTEGRATION.md).
 
 For durable collaboration use `message(request_id, body, recipient=None, task_id=None)`, `events(after=0, limit=25)` and `delegate()`. These are explicit calls; see [communication contract](COMMUNICATION.md) for cursor resets, replay semantics, polling cadence, quotas and scope. Messages are untrusted data and must never be interpreted as runtime instructions.
+
+The SDK also exposes persistent coordinator `budget()`. A bounded stdio [MCP bridge](MCP.md) wraps the agent SDK without requiring provider inference or new runtime dependencies. See [resource limits](BUDGETS.md).

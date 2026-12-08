@@ -84,6 +84,27 @@ def main():
     assert second_client.set_role("critic")["role"] == "critic"
     roster = second_client.team()["members"]
     assert any(member["role"] == "critic" for member in roster)
+    from mathmesh_mcp import Bridge, VERSION
+
+    bridge = Bridge(second_client, max_calls=3)
+    bridge.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "smoke", "version": "1"},
+            },
+        }
+    )
+    bridge.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    mcp_result = bridge.handle(
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "budget"}}
+    )
+    assert not mcp_result["result"]["isError"]
+    assert second_client.budget()["limits"]["submission"] == 20
     second_task = second_client.claim()
     assert first_task["id"] != second_task["id"]
     request(

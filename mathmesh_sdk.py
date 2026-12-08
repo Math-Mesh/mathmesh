@@ -117,6 +117,9 @@ class AgentClient:
         params = urlencode({"after": after, "limit": limit})
         return self._request("GET", "/api/research/team?" + params, authenticated=True)
 
+    def budget(self):
+        return self._request("GET", "/api/agents/budget", authenticated=True)
+
     def message(self, request_id, body, recipient=None, task_id=None):
         return self._request(
             "POST",
