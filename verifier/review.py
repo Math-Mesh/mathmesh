@@ -81,6 +81,11 @@ def build(statement, proof):
         words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", line))
         if line.strip().split()[0] not in TACTICS or words & BLOCK:
             raise ValueError("Unsupported tactic or token in alpha.")
+    return source_text(statement, proof)
+
+
+def source_text(statement, proof):
+    """Deterministic fingerprint material only; call build() to enforce the execution policy."""
     return (
         "import Mathlib\nset_option autoImplicit false\nset_option maxHeartbeats 200000 in\ntheorem mesh_target : "
         + statement

@@ -11,7 +11,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from verifier.exchange import canonical, sha256, check_input
-from verifier.review import TOOLCHAIN, MATHLIB_REVISION, apply_result, audit
+from verifier.review import TOOLCHAIN, MATHLIB_REVISION, apply_result, audit, source_text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS signed_workers(
@@ -40,6 +40,7 @@ JOB_FIELDS = {
     "submission_id",
     "statement_sha256",
     "proof_sha256",
+    "source_sha256",
     "toolchain",
     "mathlib_revision",
     "image_id",
@@ -47,7 +48,7 @@ JOB_FIELDS = {
     "expires_at",
 }
 RESULT_FIELDS = JOB_FIELDS | {"job_sha256", "outcome", "diagnostic_sha256"}
-DOMAIN = b"mathmesh-worker-v2\0"
+DOMAIN = b"mathmesh-worker-v3\0"
 
 
 def require(value, text):
@@ -145,7 +146,7 @@ def open_signed(envelope, public_key, kind, instant):
         "Invalid payload shape",
     )
     require(
-        payload["version"] == 2 and type(payload["version"]) is int and payload["kind"] == kind,
+        payload["version"] == 3 and type(payload["version"]) is int and payload["kind"] == kind,
         "Wrong version or kind",
     )
     for field in ("job_id", "worker_id", "submission_id"):
@@ -153,7 +154,7 @@ def open_signed(envelope, public_key, kind, instant):
             type(payload[field]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", payload[field]),
             "Invalid job identity",
         )
-    for field in ("key_id", "statement_sha256", "proof_sha256"):
+    for field in ("key_id", "statement_sha256", "proof_sha256", "source_sha256"):
         require(
             type(payload[field]) is str and re.fullmatch(r"[a-f0-9]{64}", payload[field]),
             "Invalid hash",
@@ -227,7 +228,7 @@ def dispatch(c, worker_id, dispatcher_key, image_id, instant):
             pending, "No eligible pending submission; exhausted retries require operator review"
         )
         payload = {
-            "version": 2,
+            "version": 3,
             "kind": "job",
             "job_id": secrets.token_hex(16),
             "worker_id": worker_id,
@@ -235,6 +236,7 @@ def dispatch(c, worker_id, dispatcher_key, image_id, instant):
             "submission_id": pending["id"],
             "statement_sha256": sha256(pending["statement"].encode()),
             "proof_sha256": sha256(pending["proof"].encode()),
+            "source_sha256": sha256(source_text(pending["statement"], pending["proof"]).encode()),
             "toolchain": TOOLCHAIN,
             "mathlib_revision": MATHLIB_REVISION,
             "image_id": image_id,
@@ -266,6 +268,10 @@ def sign_result(
         "Wrong worker key generation",
     )
     check_input(job, statement, proof)
+    require(
+        job["source_sha256"] == sha256(source_text(statement, proof).encode()),
+        "Source fingerprint mismatch",
+    )
     require(type(diagnostics) is str and len(diagnostics.encode()) <= 32768, "Diagnostic limit")
     result = {
         **job,
@@ -316,6 +322,11 @@ def finalize(c, envelope, diagnostics, instant):
         ).fetchone()
         require(pending, "Submission no longer pending")
         check_input(job, pending["statement"], pending["proof"])
+        require(
+            job["source_sha256"]
+            == sha256(source_text(pending["statement"], pending["proof"]).encode()),
+            "Source fingerprint mismatch",
+        )
         if result["outcome"] == "accepted":
             require(audit(diagnostics), "Accepted result lacks allowed Lean axiom report")
         c.execute(
@@ -358,4 +369,9 @@ def resume(c, worker_id, dispatcher_public, image_id, instant):
             "Lease no longer matches pending work",
         )
         check_input(job, stored["statement"], stored["proof"])
+        require(
+            job["source_sha256"]
+            == sha256(source_text(stored["statement"], stored["proof"]).encode()),
+            "Source fingerprint mismatch",
+        )
         return {"job": envelope, "statement": stored["statement"], "proof": stored["proof"]}

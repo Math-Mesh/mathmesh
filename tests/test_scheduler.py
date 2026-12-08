@@ -211,3 +211,31 @@ def test_scheduler_receipts_survive_backup_restore(client, signing, tmp_path):
         )
         with pytest.raises(ValueError, match="consumed"):
             queue.finalize(c, signed, DIAGNOSTICS, INSTANT)
+
+
+def test_complete_source_fingerprint_and_legacy_protocol_fail_closed(client, signing, monkeypatch):
+    _, dispatcher, worker = signing
+    packet = dispatched(dispatcher)
+    job = packet["job"]
+    assert job["payload"]["version"] == 3
+    from verifier.review import build
+    from verifier.exchange import sha256
+
+    assert job["payload"]["source_sha256"] == sha256(
+        build(packet["statement"], packet["proof"]).encode()
+    )
+    legacy = deepcopy(job["payload"])
+    legacy["version"] = 2
+    with pytest.raises(ValueError, match="version"):
+        queue.open_signed(queue.seal(legacy, dispatcher), dispatcher.public_key(), "job", INSTANT)
+    envelope = result(packet, dispatcher, worker)
+    monkeypatch.setattr(queue, "source_text", lambda statement, proof: "Changed compiler wrapper")
+    with pytest.raises(ValueError, match="Source"):
+        result(packet, dispatcher, worker)
+    with queue.connect(coordinator.DB) as c:
+        with pytest.raises(ValueError, match="Source"):
+            queue.finalize(c, envelope, DIAGNOSTICS, INSTANT)
+        with pytest.raises(ValueError, match="Source"):
+            queue.resume(c, "worker", dispatcher.public_key(), IMAGE, INSTANT)
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
+        assert c.execute("SELECT state FROM signed_jobs").fetchone()[0] == "leased"

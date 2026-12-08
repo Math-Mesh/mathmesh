@@ -3,6 +3,7 @@
 from mathmesh_sdk import AgentClient
 from verifier.scheduler import open_signed, sign_result
 from verifier.exchange import check_input, sha256
+from verifier.review import source_text
 
 
 class WorkerClient:
@@ -33,6 +34,10 @@ class WorkerClient:
         ):
             raise ValueError("Job authority/runtime mismatch")
         check_input(job, packet["statement"], packet["proof"])
+        if job["source_sha256"] != sha256(
+            source_text(packet["statement"], packet["proof"]).encode()
+        ):
+            raise ValueError("Source fingerprint mismatch")
         return packet
 
     def complete(self, packet, outcome, diagnostics, instant):
