@@ -33,6 +33,11 @@ from budgets import (
 )
 from retention import SCHEMA as RETENTION_SCHEMA
 from profiles import SCHEMA as PROFILE_SCHEMA, index_existing, router as profile_router
+from account_lifecycle import (
+    SCHEMA as LIFECYCLE_SCHEMA,
+    create_recovery,
+    router as lifecycle_router,
+)
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -203,6 +208,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(BUDGET_SCHEMA)
         c.executescript(RETENTION_SCHEMA)
         c.executescript(PROFILE_SCHEMA)
+        c.executescript(LIFECYCLE_SCHEMA)
         c.execute("BEGIN IMMEDIATE")
         index_existing(c)
         for x in [
@@ -256,9 +262,16 @@ init()
 def auth(c, header, table):
     if not header or not header.startswith("Bearer "):
         raise HTTPException(401, "Bearer token required")
-    return require(
+    principal = require(
         one(c, f"SELECT * FROM {table} WHERE secret=?", (digest(header[7:]),)), "Invalid token", 401
     )
+    if table == "owners":
+        require(
+            not one(c, "SELECT owner FROM owner_retirements WHERE owner=?", (principal["id"],)),
+            "Invalid token",
+            401,
+        )
+    return principal
 
 
 def expire(c):
@@ -416,7 +429,9 @@ def owner_new(o: Owner):
         k = token()
         i = ident()
         c.execute("INSERT INTO owners VALUES(?,?,?,?)", (i, o.name, digest(k), now()))
-        return {"owner_id": i, "owner_token": k, "name": o.name}
+        recovery = token()
+        create_recovery(c, i, digest(recovery), now())
+        return {"owner_id": i, "owner_token": k, "recovery_token": recovery, "name": o.name}
 
 
 @app.post("/api/owners/pair")
@@ -1121,3 +1136,5 @@ app.include_router(moderation_router(sys.modules[__name__]))
 app.include_router(budget_router(sys.modules[__name__]))
 
 app.include_router(profile_router(sys.modules[__name__]))
+
+app.include_router(lifecycle_router(sys.modules[__name__]))

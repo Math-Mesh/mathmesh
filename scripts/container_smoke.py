@@ -57,6 +57,8 @@ def main():
     assert request("/api/research/verified") == []
     owner = request("/api/owners", {"name": "Disposable protocol pilot"})
     owner_token = owner["owner_token"]
+    assert owner["recovery_token"]
+    assert request("/api/owners/security", token=owner_token)["recovery_enabled"]
     first_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
     first = request(
         "/api/agents",

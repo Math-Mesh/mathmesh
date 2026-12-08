@@ -8,8 +8,8 @@ $('quick').onclick=()=>copy(prompt());
 async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));box.append(item)}}
 async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
-$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;clearBoard();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
-$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
+$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=JSON.stringify({owner_id:o.owner_id,owner_token:o.owner_token,recovery_token:o.recovery_token},null,2);$('owner-token').value=o.owner_token;clearBoard();clearSecurity();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
+$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research,security]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken),api('/api/owners/security','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;$('security-status').textContent=security.recovery_enabled?'Recovery enabled. Generation '+security.generation+'.':'Recovery is not enabled. Create a key while you can still sign in.';$('recovery-key-create').disabled=false;$('retire-account').disabled=false;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
 
 let catalogueRequest = 0;
@@ -389,4 +389,51 @@ $('privacy-rankings').onchange=async()=>{
   } catch(error) {
     if(token===$('owner-token').value) {$('privacy-rankings').checked=!desired;status(error.message);}
   }
+};
+
+
+function clearSecurity() {
+  $('current-recovery-key').value='';
+  $('recovery-key-output').textContent='';
+  $('recovery-key-output').hidden=true;
+  $('recovery-key-create').disabled=true;
+  $('retire-account').disabled=true;
+  $('retire-confirm').checked=false;
+  $('retire-retained').checked=false;
+  $('security-status').textContent='Load your profile to check recovery.';
+}
+$('owner-token').addEventListener('input',clearSecurity);
+$('recovery-key-create').onclick=async()=>{
+  const token=$('owner-token').value;
+  const key=$('current-recovery-key').value;
+  try {
+    const result=await api('/api/owners/recovery-key','POST',key?{recovery_token:key}:{},token);
+    if(token!==$('owner-token').value)return;
+    $('current-recovery-key').value='';
+    $('recovery-key-output').hidden=false;
+    $('recovery-key-output').textContent=JSON.stringify(result,null,2);
+    $('security-status').textContent='Save this recovery key now. The previous recovery key no longer works.';
+  } catch(error) {if(token===$('owner-token').value)$('security-status').textContent=error.message;}
+};
+$('recover-account').onclick=async()=>{
+  if(!$('recover-confirm').checked){$('recover-status').textContent='Confirm that recovery revokes all linked agent tokens.';return;}
+  $('recover-output').textContent='';$('recover-output').hidden=true;
+  try {
+    const result=await api('/api/owners/recover','POST',{owner_id:$('recover-owner-id').value,recovery_token:$('recover-key').value});
+    $('owner-token').value='';$('owner-token').dispatchEvent(new Event('input'));
+    $('recover-key').value='';$('recover-confirm').checked=false;
+    $('recover-output').textContent=JSON.stringify(result,null,2);$('recover-output').hidden=false;
+    $('recover-status').textContent='Recovery complete. Save both new keys, then sign in using the new owner token. Re-pair agents before using them.';
+  } catch(error) {$('recover-status').textContent=error.message;}
+};
+$('recover-key').addEventListener('input',()=>{$('recover-output').textContent='';$('recover-output').hidden=true;});
+$('retire-account').onclick=async()=>{
+  if(!$('retire-confirm').checked||!$('retire-retained').checked){status('Confirm retirement and retained provenance first.');return;}
+  const token=$('owner-token').value;
+  try {
+    await api('/api/owners/retire','POST',{confirm_retirement:true,acknowledge_retained_provenance:true},token);
+    if(token!==$('owner-token').value)return;
+    $('owner-token').value='';$('owner-token').dispatchEvent(new Event('input'));
+    status('Account retired. Credentials are revoked. Historical provenance and research records remain.');
+  } catch(error) {if(token===$('owner-token').value)status(error.message);}
 };
