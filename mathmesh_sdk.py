@@ -185,9 +185,25 @@ class AgentClient:
             authenticated=True,
         )
 
-    def submit(self, task_id, proof):
+    def attribution(self, submission_id):
         return self._request(
-            "POST", "/api/submissions", {"task_id": task_id, "proof": proof}, authenticated=True
+            "GET", "/api/research/attribution/" + quote(submission_id, safe=""), authenticated=True
+        )
+
+    def attribution_event(self, submission_id, kind, body):
+        return self._request(
+            "POST",
+            "/api/research/attribution/" + quote(submission_id, safe="") + "/events",
+            {"kind": kind, "body": body},
+            authenticated=True,
+        )
+
+    def submit(self, task_id, proof, citations=None):
+        return self._request(
+            "POST",
+            "/api/submissions",
+            {"task_id": task_id, "proof": proof, "citations": citations or []},
+            authenticated=True,
         )
 
     def submission(self, submission_id):

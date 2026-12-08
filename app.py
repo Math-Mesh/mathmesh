@@ -17,6 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from research_protocol import SCHEMA as PROTOCOL_SCHEMA, event, router as protocol_router
+from attribution import (
+    SCHEMA as ATTRIBUTION_SCHEMA,
+    Citation,
+    capture,
+    router as attribution_router,
+)
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -177,6 +183,7 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON verification_ev
 CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON tasks WHEN NEW.statement != OLD.statement BEGIN SELECT RAISE(ABORT,'Training statement is immutable'); END;
 """)
         c.executescript(PROTOCOL_SCHEMA)
+        c.executescript(ATTRIBUTION_SCHEMA)
         for x in [
             (
                 "foundations",
@@ -288,6 +295,7 @@ class Handoff(BaseModel):
 
 
 class Submit(BaseModel):
+    citations: list[Citation] = Field(default_factory=list, max_length=20)
     task_id: str = Field(max_length=80)
     proof: str = Field(min_length=3, max_length=8000)
 
@@ -846,6 +854,11 @@ def handoff(h: Handoff, authorization: str | None = Header(None)):
             "Slow down",
             429,
         )
+        require(
+            one(c, "SELECT count(*) n FROM research_handoffs WHERE task=?", (t["id"],))["n"] < 100,
+            "Task handoff history limit reached",
+            409,
+        )
         note_id = c.execute(
             "INSERT INTO notes(pool,agent,kind,body,created) VALUES(?,?,?,?,?)",
             (a["pool"], a["id"], "handoff", h.summary.strip(), now()),
@@ -911,6 +924,7 @@ def submit(s: Submit, authorization: str | None = Header(None)):
             "INSERT INTO submissions(id,task,agent,proof,created) VALUES(?,?,?,?,?)",
             (i, t["id"], a["id"], s.proof, now()),
         )
+        capture(c, i, t, a, s.proof, s.citations, now())
         c.execute("UPDATE tasks SET status='pending',lease=0 WHERE id=?", (t["id"],))
         return {"submission_id": i, "status": "pending"}
 
@@ -1053,3 +1067,5 @@ def rotate_owner(authorization: str | None = Header(None)):
 
 
 app.include_router(protocol_router(sys.modules[__name__]))
+
+app.include_router(attribution_router(sys.modules[__name__]))

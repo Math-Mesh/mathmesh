@@ -147,6 +147,10 @@ def main():
         first_client.search_notes(task_id=second_task["id"])["notes"][0]["id"]
         == (handoff["note_id"])
     )
+    attribution = first_client.attribution(submitted["submission_id"])
+    assert len(attribution["manifest"]["contributors"]) == 3
+    assert not attribution["publication_reviewed"]
+    assert attribution["verification"] is None
     assert request("/api/submissions/" + submitted["submission_id"])["status"] == "pending"
     board = first_client.subgoals(first_task["id"])
     assert board["subgoals"][0]["id"] == goal
