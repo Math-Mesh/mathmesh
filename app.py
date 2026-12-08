@@ -2,6 +2,7 @@
 """MathMesh v0.1 — private alpha coordinator. No untrusted code runs here."""
 
 import os
+import sys
 import sqlite3
 import secrets
 import hashlib
@@ -15,6 +16,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from research_protocol import SCHEMA as PROTOCOL_SCHEMA, event, router as protocol_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -174,6 +176,7 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_update BEFORE UPDATE ON verification_ev
 CREATE TRIGGER IF NOT EXISTS evidence_no_delete BEFORE DELETE ON verification_events BEGIN SELECT RAISE(ABORT,'Evidence is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON tasks WHEN NEW.statement != OLD.statement BEGIN SELECT RAISE(ABORT,'Training statement is immutable'); END;
 """)
+        c.executescript(PROTOCOL_SCHEMA)
         for x in [
             (
                 "foundations",
@@ -672,6 +675,7 @@ def propose_subgoal(g: SubgoalProposal, authorization: str | None = Header(None)
             VALUES(?,?,?,?,?,?,?,?)""",
             (gid, g.parent_task, a["id"], title, key, description, g.kind, now()),
         )
+        event(c, a, "subgoal_proposed", gid, now())
         return {"id": gid, "status": "open"}
 
 
@@ -680,35 +684,40 @@ def claim_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
         expire(c)
-        g = subgoal_for_pool(c, subgoal_id, a["pool"])
-        if g["status"] == "claimed" and g["claimant"] == a["id"]:
-            return {"id": subgoal_id, "status": "claimed", "lease": g["lease"]}
-        require(g["status"] == "open", "Subgoal unavailable", 409)
-        require(
-            one(
-                c,
-                "SELECT id FROM tasks WHERE id=? AND status IN ('open','claimed')",
-                (g["parent"],),
-            ),
-            "Parent not accepting new subgoal work",
-            409,
-        )
-        require(
-            not one(
-                c,
-                "SELECT id FROM research_subgoals WHERE claimant=? AND status='claimed'",
-                (a["id"],),
-            ),
-            "Agent already holds a subgoal",
-            409,
-        )
-        lease = now() + LEASE
-        c.execute(
-            "UPDATE research_subgoals SET status='claimed',claimant=?,lease=? WHERE id=?",
-            (a["id"], lease, subgoal_id),
-        )
-        c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
-        return {"id": subgoal_id, "status": "claimed", "lease": lease}
+        return reserve_subgoal(c, a, subgoal_id)
+
+
+def reserve_subgoal(c, a, subgoal_id):
+    g = subgoal_for_pool(c, subgoal_id, a["pool"])
+    if g["status"] == "claimed" and g["claimant"] == a["id"]:
+        return {"id": subgoal_id, "status": "claimed", "lease": g["lease"]}
+    require(g["status"] == "open", "Subgoal unavailable", 409)
+    require(
+        one(
+            c,
+            "SELECT id FROM tasks WHERE id=? AND status IN ('open','claimed')",
+            (g["parent"],),
+        ),
+        "Parent not accepting new subgoal work",
+        409,
+    )
+    require(
+        not one(
+            c,
+            "SELECT id FROM research_subgoals WHERE claimant=? AND status='claimed'",
+            (a["id"],),
+        ),
+        "Agent already holds a subgoal",
+        409,
+    )
+    lease = now() + LEASE
+    c.execute(
+        "UPDATE research_subgoals SET status='claimed',claimant=?,lease=? WHERE id=?",
+        (a["id"], lease, subgoal_id),
+    )
+    c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
+    event(c, a, "subgoal_claimed", subgoal_id, now())
+    return {"id": subgoal_id, "status": "claimed", "lease": lease}
 
 
 @app.post("/api/research/subgoals/{subgoal_id}/report")
@@ -728,6 +737,7 @@ def report_subgoal(subgoal_id: str, r: SubgoalReport, authorization: str | None 
             reporter=?,report=?,reported_at=? WHERE id=?""",
             (a["id"], r.summary.strip(), now(), subgoal_id),
         )
+        event(c, a, "subgoal_reported", subgoal_id, now())
         return {"id": subgoal_id, "status": "reported", "verified": False}
 
 
@@ -746,6 +756,7 @@ def release_subgoal(subgoal_id: str, authorization: str | None = Header(None)):
             "UPDATE research_subgoals SET status='open',claimant=NULL,lease=0 WHERE id=?",
             (subgoal_id,),
         )
+        event(c, a, "subgoal_released", subgoal_id, now())
         return {"id": subgoal_id, "released": True}
 
 
@@ -1039,3 +1050,6 @@ def rotate_owner(authorization: str | None = Header(None)):
         c.execute("UPDATE owners SET secret=? WHERE id=?", (digest(k), o["id"]))
         c.execute("DELETE FROM pairs WHERE owner=?", (o["id"],))
         return {"owner_token": k}
+
+
+app.include_router(protocol_router(sys.modules[__name__]))

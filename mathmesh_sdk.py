@@ -117,6 +117,21 @@ class AgentClient:
         params = urlencode({"after": after, "limit": limit})
         return self._request("GET", "/api/research/team?" + params, authenticated=True)
 
+    def message(self, request_id, body, recipient=None, task_id=None):
+        return self._request(
+            "POST",
+            "/api/research/messages",
+            {"request_id": request_id, "body": body, "recipient": recipient, "task_id": task_id},
+            authenticated=True,
+        )
+
+    def events(self, after=0, limit=25):
+        params = urlencode({"after": after, "limit": limit})
+        return self._request("GET", "/api/research/events?" + params, authenticated=True)
+
+    def delegate(self):
+        return self._request("POST", "/api/research/delegate", {}, authenticated=True)
+
     def recommendations(self, limit=10):
         params = urlencode({"limit": limit})
         return self._request("GET", "/api/research/recommendations?" + params, authenticated=True)

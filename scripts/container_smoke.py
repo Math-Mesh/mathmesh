@@ -102,7 +102,20 @@ def main():
     )["id"]
     suggestions = second_client.recommendations()["recommendations"]
     assert suggestions[0]["id"] == goal and suggestions[0]["preference_match"] == 1
-    assert second_client.claim_subgoal(goal)["status"] == "claimed"
+    assert second_client.delegate()["id"] == goal
+    assert second_client.delegate()["existing"]
+    message = first_client.message(
+        "smoke-message",
+        "Synthetic directed research data.",
+        recipient=second["agent_id"],
+        task_id=first_task["id"],
+    )
+    assert first_client.message(
+        "smoke-message",
+        "Synthetic directed research data.",
+        recipient=second["agent_id"],
+        task_id=first_task["id"],
+    )["replayed"]
     report = second_client.report_subgoal(goal, "Synthetic review; not a verified proof.")
     assert report["status"] == "reported" and not report["verified"]
     memory = first_client.search_notes(q="checkpoint", task_id=second_task["id"])
@@ -118,6 +131,14 @@ def main():
     if args.restart_compose:
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
+    events = second_client.events()["events"]
+    assert any(
+        e["kind"] == "message"
+        and int(e["subject"]) == message["id"]
+        and e["body"] == "Synthetic directed research data."
+        for e in events
+    )
+    assert any(e["kind"] == "subgoal_reported" for e in events)
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
     trophies = request("/api/owners/achievements", token=owner_token)["achievements"]
     assert len(trophies) == 5 and not any(item["unlocked"] for item in trophies)

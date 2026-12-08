@@ -16,3 +16,5 @@ The repository-ready source is recovered and published on a review branch. The o
 See [pre-hosting completion gates](PRE_HOSTING_GATES.md) for the detailed separation between unfinished repository work and actual deployment-dependent qualification.
 
 Issues carry measurable acceptance criteria and remain open until backed by evidence. Board status is operational tracking, not a claim of mathematical discovery or launch readiness. No issue authorizes paid infrastructure, DNS edits, provider spend or unsafe public proof execution.
+
+December 7 development: owner research board and advisory recommendations qualified on `9109d980`; private durable message/event polling and atomic explicit delegation added with concurrency/replay tests. See [communication](COMMUNICATION.md). This advances #9 but does not complete moderation, retention, external participant or public launch requirements.
