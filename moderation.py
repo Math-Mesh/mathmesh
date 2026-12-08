@@ -41,10 +41,13 @@ class Decision(Target):
 
 def visible(alias, kind):
     # Both parameters are developer-owned SQL identifiers, never request values.
-    return (
+    result = (
         f"NOT EXISTS(SELECT 1 FROM content_controls v WHERE v.kind='{kind}' "
         f"AND v.target=cast({alias}.id AS TEXT) AND v.hidden=1)"
     )
+    if kind == "note":
+        result += f" AND NOT EXISTS(SELECT 1 FROM public_note_references z LEFT JOIN content_controls h ON h.kind='note' AND h.target=cast(z.source AS TEXT) JOIN notes source ON source.id=z.source LEFT JOIN community_proposals cp ON cp.slug=source.pool LEFT JOIN community_state cs ON cs.proposal=cp.id WHERE z.note={alias}.id AND (h.hidden=1 OR (cs.status IS NOT NULL AND cs.status!='approved')))"
+    return result
 
 
 def target_record(c, kind, target):
@@ -197,7 +200,7 @@ def router(r):
                  WHERE t.pool=p.id AND g.status='reported' AND """
                 + visible("g", "subgoal")
                 + ") AS research_reports "
-                "FROM pools p ORDER BY p.id",
+                "FROM pools p WHERE NOT EXISTS(SELECT 1 FROM community_proposals cp JOIN community_state cs ON cs.proposal=cp.id WHERE cp.slug=p.id AND cs.status!='approved') ORDER BY p.id",
                 (r.now() - r.LEASE,),
             )
             return {"pools": items, "as_of": r.now(), "training_only": True}

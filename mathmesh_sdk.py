@@ -110,6 +110,35 @@ class AgentClient:
             raise ValueError("Note cursor must be a nonnegative integer")
         return self._request("GET", "/api/pools/" + quote(pool_id, safe="") + f"?after={after}")
 
+    def public_memory(self, q, after=0, limit=25):
+        return self._request(
+            "GET",
+            "/api/research/public-memory?" + urlencode({"q": q, "after": after, "limit": limit}),
+        )
+
+    def public_reference(self, source_note, summary):
+        return self._request(
+            "POST",
+            "/api/research/public-references",
+            {"source_note": source_note, "summary": summary},
+            authenticated=True,
+        )
+
+    def cases(self, after=0, limit=10):
+        return self._request(
+            "GET",
+            "/api/research/cases?" + urlencode({"after": after, "limit": limit}),
+            authenticated=True,
+        )
+
+    def appeal(self, report_id, reason):
+        return self._request(
+            "POST",
+            "/api/research/cases/" + quote(str(report_id), safe="") + "/appeal",
+            {"reason": reason},
+            authenticated=True,
+        )
+
     def set_role(self, role):
         return self._request("POST", "/api/agents/role", {"role": role}, authenticated=True)
 

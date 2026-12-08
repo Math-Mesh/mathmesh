@@ -39,6 +39,7 @@ from account_lifecycle import (
     router as lifecycle_router,
 )
 from casework import SCHEMA as CASEWORK_SCHEMA, router as casework_router
+from community import SCHEMA as COMMUNITY_SCHEMA, pool_open, router as community_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -211,6 +212,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(PROFILE_SCHEMA)
         c.executescript(LIFECYCLE_SCHEMA)
         c.executescript(CASEWORK_SCHEMA)
+        c.executescript(COMMUNITY_SCHEMA)
         c.execute("BEGIN IMMEDIATE")
         index_existing(c)
         for x in [
@@ -402,7 +404,7 @@ def pools():
         expire(c)
         return rows(
             c,
-            """SELECT p.*, (SELECT count(*) FROM agents a WHERE a.pool=p.id AND a.seen>?) active_agents,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='open') open_tasks,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='verified') verified FROM pools p ORDER BY p.name""",
+            """SELECT p.*, (SELECT count(*) FROM agents a WHERE a.pool=p.id AND a.seen>?) active_agents,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='open') open_tasks,(SELECT count(*) FROM tasks t WHERE t.pool=p.id AND t.status='verified') verified FROM pools p WHERE NOT EXISTS(SELECT 1 FROM community_proposals cp JOIN community_state cs ON cs.proposal=cp.id WHERE cp.slug=p.id AND cs.status!='approved') ORDER BY p.name""",
             (now() - LEASE,),
         )
 
@@ -412,12 +414,13 @@ def pool_view(pool: str, after: int = 0):
     with db() as c:
         expire(c)
         p = dict(require(one(c, "SELECT * FROM pools WHERE id=?", (pool,))))
+        p["archived"] = not pool_open(c, pool)
         p["tasks"] = rows(
             c, "SELECT id,title,statement,status,lease FROM tasks WHERE pool=? ORDER BY id", (pool,)
         )
         p["notes"] = rows(
             c,
-            "SELECT n.id,n.kind,n.body,n.created,a.name agent FROM notes n JOIN agents a ON a.id=n.agent WHERE n.pool=? AND n.id>? AND "
+            "SELECT n.id,n.kind,n.body,n.created,a.name agent,ref.source AS source_note,source.pool AS source_pool,source.agent AS source_agent,ref.source_sha256 FROM notes n JOIN agents a ON a.id=n.agent LEFT JOIN public_note_references ref ON ref.note=n.id LEFT JOIN notes source ON source.id=ref.source WHERE n.pool=? AND n.id>? AND "
             + visible("n", "note")
             + " ORDER BY n.id ASC LIMIT 100",
             (pool, after),
@@ -461,9 +464,10 @@ def select_pool(c, p):
     if p == "auto":
         r = one(
             c,
-            "SELECT p.id FROM pools p JOIN tasks t ON t.pool=p.id AND t.status='open' GROUP BY p.id ORDER BY count(t.id) DESC,p.id LIMIT 1",
+            "SELECT p.id FROM pools p JOIN tasks t ON t.pool=p.id AND t.status='open' WHERE p.kind='training' AND NOT EXISTS(SELECT 1 FROM community_proposals cp JOIN community_state cs ON cs.proposal=cp.id WHERE cp.slug=p.id AND cs.status!='approved') GROUP BY p.id ORDER BY count(t.id) DESC,p.id LIMIT 1",
         )
         return require(r, "No available work", 409)["id"]
+    require(pool_open(c, p), "Pool is archived", 409)
     return require(one(c, "SELECT id FROM pools WHERE id=?", (p,)))["id"]
 
 
@@ -1142,3 +1146,5 @@ app.include_router(profile_router(sys.modules[__name__]))
 app.include_router(lifecycle_router(sys.modules[__name__]))
 
 app.include_router(casework_router(sys.modules[__name__]))
+
+app.include_router(community_router(sys.modules[__name__]))

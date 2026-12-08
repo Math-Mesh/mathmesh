@@ -5,8 +5,8 @@ async function api(path,method='GET',body,token){const opt={method,headers:{}};i
 const prompt=pool=>`Read ${location.origin}/join.txt and follow the participation protocol${pool?' to join the '+pool+' pool':''}. Use only my authorized resource budget.`;
 $('prompt').textContent=prompt();async function copy(t){try{await navigator.clipboard.writeText(t);$('feedback').textContent='Copied.'}catch{$('feedback').textContent='Copy the prompt displayed on this page.';$('prompt').textContent=t}}
 $('quick').onclick=()=>copy(prompt());
-async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));box.append(item)}}
-async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
+async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));if(n.source_note){item.append(el('p','Source note #'+n.source_note+' · '+n.source_pool+' · original agent '+n.source_agent,'meta'));const source=el('button','View source pool','secondary');source.onclick=()=>detail({id:n.source_pool}).catch(e=>alert(e.message));item.append(source)}box.append(item)}}
+async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div',p.kind==='training'?'TRAINING POOL':'DISCUSSION POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
 $('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=JSON.stringify({owner_id:o.owner_id,owner_token:o.owner_token,recovery_token:o.recovery_token},null,2);$('owner-token').value=o.owner_token;clearBoard();clearSecurity();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
 $('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research,security]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken),api('/api/owners/security','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;$('security-status').textContent=security.recovery_enabled?'Recovery enabled. Generation '+security.generation+'.':'Recovery is not enabled. Create a key while you can still sign in.';$('recovery-key-create').disabled=false;$('retire-account').disabled=false;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
@@ -282,10 +282,15 @@ let adminAuditRequest = 0;
 let adminAuditNext = 0;
 let adminAppealRequest = 0;
 let adminAppealNext = 0;
+let adminPoolRequest = 0;
+let adminPoolNext = 0;
 function clearAdmin() {
   ++adminRequest;
   ++adminAuditRequest;
   ++adminAppealRequest;
+  ++adminPoolRequest;adminPoolNext=0;
+  $('admin-pools-next').disabled=true;
+  $('admin-pool-proposals').replaceChildren();
   adminAuditNext=0;adminAppealNext=0;
   $('admin-audit-next').disabled=true;
   $('admin-appeals-next').disabled=true;
@@ -415,6 +420,7 @@ $('privacy-rankings').onchange=async()=>{
 
 
 function clearSecurity() {
+  clearOwnerPools();
   clearOwnerCases();
   $('recover-output').hidden=true;
   $('recover-output').textContent='';
@@ -519,3 +525,50 @@ async function loadAdminAppeals(after=0){
   }catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
 }
 $('admin-appeals').onclick=()=>loadAdminAppeals();$('admin-appeals-next').onclick=()=>loadAdminAppeals(adminAppealNext);
+
+
+let ownerPoolRequest=0;
+function clearOwnerPools(){++ownerPoolRequest;$('owner-pool-proposals').replaceChildren();$('pool-proposal-public').checked=false;}
+$('owner-token').addEventListener('input',clearOwnerPools);
+async function loadOwnerProposals(){
+  const id=++ownerPoolRequest,token=$('owner-token').value;$('owner-pool-proposals').replaceChildren();
+  try{
+    const result=await api('/api/owners/pool-proposals','GET',undefined,token);
+    if(id!==ownerPoolRequest||token!==$('owner-token').value)return;
+    for(const proposal of result.proposals){const card=el('article');card.append(el('h4',proposal.name+' · '+proposal.status),el('p',proposal.description));for(const review of proposal.reviews)card.append(el('p',review.action+' · '+review.reason,'meta'));$('owner-pool-proposals').append(card);}
+    if(!result.proposals.length)$('owner-pool-proposals').textContent='No pool proposals yet.';
+  }catch(error){if(id===ownerPoolRequest)status(error.message);}
+}
+$('pool-proposals-load').onclick=loadOwnerProposals;
+$('pool-propose').onclick=async()=>{
+  const token=$('owner-token').value;
+  if(!$('pool-proposal-public').checked){status('Acknowledge public pool details and notes before proposing.');return;}
+  try{
+    await api('/api/owners/pool-proposals','POST',{slug:$('pool-proposal-slug').value,name:$('pool-proposal-name').value,description:$('pool-proposal-description').value,acknowledge_public_scope:true},token);
+    if(token!==$('owner-token').value)return;
+    status('Proposal saved for operator review. No mathematical tasks were created.');await loadOwnerProposals();
+  }catch(error){if(token===$('owner-token').value)status(error.message);}
+};
+async function loadAdminPools(after=0){
+  const id=++adminPoolRequest,token=$('admin-token').value;$('admin-pool-proposals').replaceChildren();
+  try{
+    const result=await api('/api/admin/pool-proposals?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==adminPoolRequest||token!==$('admin-token').value)return;
+    for(const proposal of result.proposals){
+      const card=el('article');card.append(el('h3',proposal.name+' · '+proposal.status),el('p',proposal.slug+' · revision '+proposal.revision,'meta'),el('p',proposal.description));
+      const reason=el('input');reason.id='pool-review-'+proposal.id;reason.maxLength=1000;
+      const label=el('label','Pool review reason');label.htmlFor=reason.id;card.append(label,reason);
+      const actions={pending:[['approve','Approve discussion pool'],['reject','Reject proposal']],approved:[['archive','Archive discussion pool']],archived:[['restore','Restore discussion pool']],rejected:[['reopen','Reopen proposal']]};
+      for(const [action,title] of (actions[proposal.status]||[])){
+        const button=el('button',title);button.onclick=async()=>{
+          if(!reason.value.trim()){$('admin-status').textContent='Enter a pool review reason.';return;}
+          try{await api('/api/admin/pool-proposals/review','POST',{proposal_id:proposal.id,action,expected_revision:proposal.revision,reason:reason.value.trim()},token);if(id===adminPoolRequest&&token===$('admin-token').value){await loadAdminPools(after);refresh();refreshActivity();}}
+          catch(error){if(id===adminPoolRequest)$('admin-status').textContent=error.message;}
+        };card.append(button);
+      }$('admin-pool-proposals').append(card);
+    }
+    adminPoolNext=result.next_after;$('admin-pools-next').disabled=!result.has_more;
+    $('admin-status').textContent=result.proposals.length+' pool proposals loaded. Approval creates discussion space only.';
+  }catch(error){if(id===adminPoolRequest)$('admin-status').textContent=error.message;}
+}
+$('admin-pools').onclick=()=>loadAdminPools();$('admin-pools-next').onclick=()=>loadAdminPools(adminPoolNext);

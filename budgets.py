@@ -28,6 +28,12 @@ def policy(c, agent):
 
 
 def ensure_active(c, agent, instant):
+    closed = c.execute(
+        "SELECT 1 FROM agents a JOIN community_proposals p ON p.slug=a.pool JOIN community_state s ON s.proposal=p.id WHERE a.id=? AND s.status!='approved'",
+        (agent,),
+    ).fetchone()
+    if closed:
+        raise HTTPException(409, "Pool is archived; switch pools before new work")
     record = policy(c, agent)
     if record and record["expires_at"] <= instant:
         raise HTTPException(429, "Agent work budget expired; release work or contact owner")
