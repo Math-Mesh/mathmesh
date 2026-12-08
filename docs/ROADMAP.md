@@ -25,3 +25,8 @@ Submission provenance snapshots/corrections and private audited moderation/globa
 ## December 7 Work session
 
 Eight coherent increments extend the existing draft PR with durable communication/delegation; contributor snapshots/corrections; audited moderation/activity; coordinator quotas/message retention/MCP; inert upstream source review; privacy/export/provenance profiles; upgrade/restore/concurrency qualification; and offline signed verification scheduling. Local suite: 112 tests. The [status evidence](STATUS.md) identifies passing heads and current remote qualification. No issue is closed on the strength of a partial implementation. Remaining repository work and external gates are separated in [pre-hosting gates](PRE_HOSTING_GATES.md).
+
+
+## Extended pre-hosting qualification
+
+Subsequent increments add one-use account recovery/retirement; scoped moderation decisions/appeals; reviewed discussion pools/public source references; total SDK deadlines and official MCP reference-client conformance; complete immutable compiler artifacts; two-process HTTP/crash/slow-client and 50,000-note recovery qualification; a separate signed loopback worker gateway with exact lease/receipt recovery; versioned privacy notices/casework and original-contributor artifact review intent; bounded note-search windows; and protocol-3 complete-source binding. The combined local suite has 151 tests. [Verified status](STATUS.md) records exact-head CI, browser scope and limitations. No roadmap issue is closed based on partial acceptance, and the $14.40/month coordinator/weekly-backup plan remains unpurchased, excluding verification compute.
