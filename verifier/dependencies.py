@@ -30,3 +30,21 @@ def parse_dependencies(output):
     if not started or not ended or not types or not proofs:
         raise ValueError("Incomplete dependency output")
     return {"statement_constants": sorted(types), "proof_constants": sorted(proofs)}
+
+
+def parse_axioms(output):
+    """The single exact target report must contain only the private-alpha allowlist."""
+    if re.search(r"\b(?:warning|error):", output, re.I):
+        raise ValueError("Compiler warning or error")
+    reports = [line.strip() for line in output.splitlines() if "'mesh_target'" in line]
+    if len(reports) != 1:
+        raise ValueError("Ambiguous axiom report")
+    if reports[0] == "'mesh_target' does not depend on any axioms":
+        return []
+    match = re.fullmatch(r"'mesh_target' depends on axioms: \[([^\]]*)\]", reports[0])
+    if not match:
+        raise ValueError("Invalid axiom report")
+    names = [name.strip() for name in match[1].split(",") if name.strip()]
+    if not names or set(names) - {"propext", "Classical.choice", "Quot.sound"}:
+        raise ValueError("Unapproved axiom")
+    return sorted(set(names))

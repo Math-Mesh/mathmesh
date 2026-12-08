@@ -1,3 +1,5 @@
+from tests.synthetic_evidence import DIAGNOSTICS
+
 """Real signature/transaction tests with synthetic verification outcomes; no Lean execution."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +14,6 @@ from tests.test_security import pending
 from verifier import scheduler as queue
 
 IMAGE = "sha256:" + "a" * 64
-DIAGNOSTICS = "'mesh_target' does not depend on any axioms"
 INSTANT = 100000
 
 

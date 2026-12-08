@@ -1,3 +1,5 @@
+from tests.synthetic_evidence import DIAGNOSTICS
+
 """Owner data exports, ranking privacy and evidence-derived collaboration metrics."""
 
 import sqlite3
@@ -15,7 +17,7 @@ def verify(sid):
             "SELECT s.*,t.statement,t.pool FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=?",
             (sid,),
         ).fetchone()
-        apply_result(c, pending, True, "synthetic persistence test", "sha256:" + "a" * 64)
+        apply_result(c, pending, True, DIAGNOSTICS, "sha256:" + "a" * 64)
 
 
 def test_privacy_removes_both_rankings_without_changing_credit(client):

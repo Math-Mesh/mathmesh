@@ -40,6 +40,7 @@ from account_lifecycle import (
 )
 from casework import SCHEMA as CASEWORK_SCHEMA, router as casework_router
 from community import SCHEMA as COMMUNITY_SCHEMA, pool_open, router as community_router
+from evidence_archive import SCHEMA as ARCHIVE_SCHEMA, router as archive_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -213,6 +214,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(LIFECYCLE_SCHEMA)
         c.executescript(CASEWORK_SCHEMA)
         c.executescript(COMMUNITY_SCHEMA)
+        c.executescript(ARCHIVE_SCHEMA)
         c.execute("BEGIN IMMEDIATE")
         index_existing(c)
         for x in [
@@ -1148,3 +1150,5 @@ app.include_router(lifecycle_router(sys.modules[__name__]))
 app.include_router(casework_router(sys.modules[__name__]))
 
 app.include_router(community_router(sys.modules[__name__]))
+
+app.include_router(archive_router(sys.modules[__name__]))

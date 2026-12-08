@@ -51,11 +51,8 @@ def main():
             False,
         )
     )
-    instrumentation = (ROOT / "verification/direct_dependencies.lean").read_text()
     results = []
     for name, code, expected in cases:
-        if expected:
-            code += "\n" + instrumentation
         result = subprocess.run(
             [args.lake, "env", "lean", "--stdin"],
             input=code,

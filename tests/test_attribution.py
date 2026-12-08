@@ -1,3 +1,5 @@
+from tests.synthetic_evidence import DIAGNOSTICS
+
 """Provenance is frozen on submission, independent of mutable owner grouping."""
 
 import sqlite3
@@ -64,7 +66,7 @@ def test_snapshot_is_frozen_after_identity_link_and_verification(client):
             "SELECT s.*,t.statement,t.pool FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=?",
             (sid,),
         ).fetchone()
-        apply_result(c, pending, True, "synthetic persistence test", "sha256:" + "a" * 64)
+        apply_result(c, pending, True, DIAGNOSTICS, "sha256:" + "a" * 64)
     current = client.get(url, headers=b).json()
     assert initial["manifest"] == current["manifest"]
     assert initial["manifest_sha256"] == current["manifest_sha256"]
