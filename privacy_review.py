@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS publication_intents(id INTEGER PRIMARY KEY AUTOINCREM
 CREATE INDEX IF NOT EXISTS publication_intents_current ON publication_intents(submission,owner,id);
 CREATE TABLE IF NOT EXISTS privacy_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT NOT NULL REFERENCES owners(id),kind TEXT NOT NULL,body TEXT NOT NULL,notice_sha256 TEXT NOT NULL,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS privacy_responses(id INTEGER PRIMARY KEY AUTOINCREMENT,request INTEGER NOT NULL REFERENCES privacy_requests(id),operator TEXT NOT NULL,status TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS privacy_followups(id INTEGER PRIMARY KEY AUTOINCREMENT,request INTEGER NOT NULL REFERENCES privacy_requests(id),response INTEGER NOT NULL REFERENCES privacy_responses(id),body TEXT NOT NULL,created INTEGER NOT NULL,UNIQUE(request,response));
 CREATE INDEX IF NOT EXISTS privacy_requests_owner ON privacy_requests(owner,id);
 CREATE INDEX IF NOT EXISTS privacy_responses_request ON privacy_responses(request,id);
 """
@@ -44,6 +45,7 @@ for table in [
     "publication_intents",
     "privacy_requests",
     "privacy_responses",
+    "privacy_followups",
 ]:
     for operation in ["UPDATE", "DELETE"]:
         SCHEMA += f"CREATE TRIGGER IF NOT EXISTS {table}_no_{operation.lower()} BEFORE {operation} ON {table} BEGIN SELECT RAISE(ABORT,'Privacy review history is append-only'); END;\n"
@@ -66,8 +68,15 @@ class PrivacyRequest(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
 
 
+class Followup(BaseModel):
+    model_config = {"extra": "forbid"}
+    expected_response_id: int = Field(ge=1, le=9223372036854775807)
+    body: str = Field(min_length=1, max_length=2000)
+
+
 class Response(BaseModel):
     expected_response_id: int = Field(ge=0, le=9223372036854775807)
+    expected_followup_id: int = Field(default=0, ge=0, le=9223372036854775807)
     status: str = Field(pattern="^(open|needs_information|reviewed)$")
     body: str = Field(min_length=1, max_length=2000)
 
@@ -110,6 +119,12 @@ def router(r):
             )
             row["status"] = row["responses"][0]["status"] if row["responses"] else "open"
             row["latest_response_id"] = row["responses"][0]["id"] if row["responses"] else 0
+            row["followups"] = r.rows(
+                c,
+                "SELECT id,response,body,created FROM privacy_followups WHERE request=? ORDER BY id DESC LIMIT 20",
+                (row["id"],),
+            )
+            row["latest_followup_id"] = row["followups"][0]["id"] if row["followups"] else 0
             row["erasure_complete"] = False
         return {
             "requests": records,
@@ -289,6 +304,45 @@ def router(r):
             owner = r.auth(c, authorization, "owners")
             return requests(c, owner["id"], after, limit)
 
+    @api.post("/api/owners/privacy-requests/{rid}/followup", status_code=201)
+    def followup(rid: ID, data: Followup, authorization: str | None = Header(None)):
+        with r.db() as c:
+            owner = r.auth(c, authorization, "owners")
+            r.require(
+                r.one(
+                    c, "SELECT 1 FROM privacy_requests WHERE id=? AND owner=?", (rid, owner["id"])
+                )
+            )
+            latest = r.one(
+                c,
+                "SELECT id,status FROM privacy_responses WHERE request=? ORDER BY id DESC LIMIT 1",
+                (rid,),
+            )
+            r.require(
+                latest
+                and latest["id"] == data.expected_response_id
+                and latest["status"] == "needs_information",
+                "Privacy review changed or is not awaiting information",
+                409,
+            )
+            body = data.body.strip()
+            r.require(body, "Follow-up cannot be blank", 422)
+            existing = r.one(
+                c,
+                "SELECT id,body FROM privacy_followups WHERE request=? AND response=?",
+                (rid, latest["id"]),
+            )
+            if existing:
+                r.require(
+                    existing["body"] == body, "Information already supplied for this response", 409
+                )
+                return {"id": existing["id"], "replayed": True, "erasure_complete": False}
+            fid = c.execute(
+                "INSERT INTO privacy_followups(request,response,body,created) VALUES(?,?,?,?)",
+                (rid, latest["id"], body, r.now()),
+            ).lastrowid
+            return {"id": fid, "replayed": False, "erasure_complete": False}
+
     @api.get("/api/admin/privacy-requests")
     def admin_requests(
         after: int = Query(0, ge=0, le=9223372036854775807),
@@ -341,6 +395,16 @@ def router(r):
             r.require(
                 (latest["id"] if latest else 0) == data.expected_response_id,
                 "Privacy case changed; refresh before responding",
+                409,
+            )
+            latest_followup = r.one(
+                c,
+                "SELECT id FROM privacy_followups WHERE request=? ORDER BY id DESC LIMIT 1",
+                (rid,),
+            )
+            r.require(
+                (latest_followup["id"] if latest_followup else 0) == data.expected_followup_id,
+                "Owner information changed; refresh before responding",
                 409,
             )
             r.require(

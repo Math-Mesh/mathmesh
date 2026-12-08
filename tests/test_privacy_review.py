@@ -209,3 +209,74 @@ def test_requests_and_histories_have_bounded_validated_input(client):
         client.get("/api/owners/privacy-requests?after=" + ("9" * 40), headers=owner).status_code
         == 422
     )
+
+
+def test_owner_followup_replay_scope_stale_operator_review_and_export(client, monkeypatch):
+    monkeypatch.setattr(coordinator, "ADMIN_TOKEN", ADMIN["Authorization"][7:])
+    _, _, owner = linked(client)
+    _, _, outsider = linked(client)
+    rid = client.post(
+        "/api/owners/privacy-requests",
+        headers=owner,
+        json={"kind": "retention_review", "body": "Synthetic request"},
+    ).json()["id"]
+    reply = f"/api/admin/privacy-requests/{rid}/response"
+    assert (
+        client.post(
+            reply,
+            headers=ADMIN,
+            json={
+                "expected_response_id": 0,
+                "status": "needs_information",
+                "body": "Please add context",
+            },
+        ).status_code
+        == 200
+    )
+    case = client.get("/api/owners/privacy-requests", headers=owner).json()["requests"][0]
+    response = case["latest_response_id"]
+    path = f"/api/owners/privacy-requests/{rid}/followup"
+    body = {"expected_response_id": response, "body": "Synthetic additional context"}
+    assert client.post(path, headers=outsider, json=body).status_code == 404
+    assert (
+        client.post(
+            path, headers=owner, json=body | {"expected_response_id": response + 1}
+        ).status_code
+        == 409
+    )
+    first = client.post(path, headers=owner, json=body)
+    assert (
+        first.status_code == 201
+        and not first.json()["replayed"]
+        and not first.json()["erasure_complete"]
+    )
+    fid = first.json()["id"]
+    replay = client.post(path, headers=owner, json=body)
+    assert replay.status_code == 201 and replay.json()["replayed"]
+    assert (
+        client.post(path, headers=owner, json=body | {"body": "Changed replay"}).status_code == 409
+    )
+    assert client.post(path, headers=owner, json=body | {"status": "reviewed"}).status_code == 422
+    data = {
+        "expected_response_id": response,
+        "status": "reviewed",
+        "body": "Reviewed context; retention policy remains pending",
+    }
+    assert client.post(reply, headers=ADMIN, json=data).status_code == 409
+    assert (
+        client.post(reply, headers=ADMIN, json=data | {"expected_followup_id": fid}).status_code
+        == 200
+    )
+    saved = client.get(
+        "/api/owners/export", headers=owner, params={"entity": "privacy_followups"}
+    ).json()["records"]
+    assert len(saved) == 1 and saved[0]["body"] == body["body"]
+    assert (
+        client.get(
+            "/api/owners/export", headers=outsider, params={"entity": "privacy_followups"}
+        ).json()["records"]
+        == []
+    )
+    with coordinator.db() as c:
+        with pytest.raises(sqlite3.IntegrityError):
+            c.execute("DELETE FROM privacy_followups")

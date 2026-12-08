@@ -119,7 +119,7 @@ def router(r):
     def export(
         entity: str = Query(
             default="agents",
-            pattern="^(agents|notes|messages|submissions|security_events|data_acknowledgements|publication_intents|privacy_requests|privacy_responses)$",
+            pattern="^(agents|notes|messages|submissions|security_events|data_acknowledgements|publication_intents|privacy_requests|privacy_responses|privacy_followups)$",
         ),
         after: str = Query(default="", max_length=80),
         limit: int = Query(default=25, ge=1, le=50),
@@ -152,6 +152,7 @@ def router(r):
                     "data_acknowledgements": "SELECT id,notice_sha256,created FROM data_acknowledgements WHERE owner=? AND id>? ORDER BY id LIMIT ?",
                     "publication_intents": "SELECT id,submission,manifest_sha256,artifact_sha256,intent,created FROM publication_intents WHERE owner=? AND id>? ORDER BY id LIMIT ?",
                     "privacy_requests": "SELECT id,kind,body,notice_sha256,created FROM privacy_requests WHERE owner=? AND id>? ORDER BY id LIMIT ?",
+                    "privacy_followups": "SELECT f.id,f.request,f.response,f.body,f.created FROM privacy_followups f JOIN privacy_requests r ON r.id=f.request WHERE r.owner=? AND f.id>? ORDER BY f.id LIMIT ?",
                     "privacy_responses": "SELECT p.id,p.request,p.status,p.body,p.created FROM privacy_responses p JOIN privacy_requests r ON r.id=p.request WHERE r.owner=? AND p.id>? ORDER BY p.id LIMIT ?",
                 }[entity]
             records = r.rows(c, query, (owner["id"], cursor, limit + 1))
