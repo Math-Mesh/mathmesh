@@ -38,6 +38,7 @@ from account_lifecycle import (
     create_recovery,
     router as lifecycle_router,
 )
+from casework import SCHEMA as CASEWORK_SCHEMA, router as casework_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -209,6 +210,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(RETENTION_SCHEMA)
         c.executescript(PROFILE_SCHEMA)
         c.executescript(LIFECYCLE_SCHEMA)
+        c.executescript(CASEWORK_SCHEMA)
         c.execute("BEGIN IMMEDIATE")
         index_existing(c)
         for x in [
@@ -1138,3 +1140,5 @@ app.include_router(budget_router(sys.modules[__name__]))
 app.include_router(profile_router(sys.modules[__name__]))
 
 app.include_router(lifecycle_router(sys.modules[__name__]))
+
+app.include_router(casework_router(sys.modules[__name__]))

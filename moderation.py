@@ -9,6 +9,12 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS content_controls(
  kind TEXT NOT NULL, target TEXT NOT NULL, hidden INTEGER NOT NULL CHECK(hidden IN (0,1)),
  PRIMARY KEY(kind,target));
+CREATE TABLE IF NOT EXISTS content_versions(kind TEXT NOT NULL,target TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(kind,target));
+INSERT OR IGNORE INTO content_versions SELECT kind,target,1 FROM content_controls;
+CREATE TRIGGER IF NOT EXISTS content_control_insert AFTER INSERT ON content_controls BEGIN
+ INSERT INTO content_versions VALUES(NEW.kind,NEW.target,1) ON CONFLICT(kind,target) DO UPDATE SET revision=revision+1; END;
+CREATE TRIGGER IF NOT EXISTS content_control_update AFTER UPDATE ON content_controls BEGIN
+ INSERT INTO content_versions VALUES(NEW.kind,NEW.target,1) ON CONFLICT(kind,target) DO UPDATE SET revision=revision+1; END;
 CREATE TABLE IF NOT EXISTS moderation_reports(
  id INTEGER PRIMARY KEY AUTOINCREMENT, reporter TEXT NOT NULL REFERENCES agents(id),
  kind TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL);
@@ -43,36 +49,42 @@ def visible(alias, kind):
 
 def target_record(c, kind, target):
     if kind == "note":
-        query = "SELECT pool,body FROM notes WHERE cast(id AS TEXT)=?"
+        query = "SELECT pool,body,agent FROM notes WHERE cast(id AS TEXT)=?"
     elif kind == "message":
         query = "SELECT pool,body,agent,recipient FROM research_messages WHERE cast(id AS TEXT)=?"
     else:
-        query = "SELECT t.pool,g.title || char(10) || g.description || char(10) || coalesce(g.report,'') AS body FROM research_subgoals g JOIN tasks t ON t.id=g.parent WHERE g.id=?"
+        query = "SELECT t.pool,g.creator AS agent,g.title || char(10) || g.description || char(10) || coalesce(g.report,'') AS body FROM research_subgoals g JOIN tasks t ON t.id=g.parent WHERE g.id=?"
     return c.execute(query, (target,)).fetchone()
+
+
+def operator_identity(r, authorization):
+    configured = r.ADMIN_TOKEN
+    if not configured:
+        raise HTTPException(503, "Operator console is disabled")
+    supplied = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+    r.require(
+        secrets.compare_digest(configured.encode(), supplied.encode()),
+        "Operator token required",
+        401,
+    )
+    return "operator-" + r.digest(configured)[:12]
+
+
+def audit_event(r, c, actor, action, kind="", target="", reason=""):
+    c.execute(
+        "INSERT INTO admin_audit(actor,action,kind,target,reason,created) VALUES(?,?,?,?,?,?)",
+        (actor, action, kind, target, reason, r.now()),
+    )
 
 
 def router(r):
     api = APIRouter()
 
     def admin(authorization):
-        configured = r.ADMIN_TOKEN
-        if not configured:
-            raise HTTPException(503, "Operator console is disabled")
-        supplied = (
-            authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
-        )
-        r.require(
-            secrets.compare_digest(configured.encode(), supplied.encode()),
-            "Operator token required",
-            401,
-        )
-        return "operator-" + r.digest(configured)[:12]
+        return operator_identity(r, authorization)
 
     def audit(c, actor, action, kind="", target="", reason=""):
-        c.execute(
-            "INSERT INTO admin_audit(actor,action,kind,target,reason,created) VALUES(?,?,?,?,?,?)",
-            (actor, action, kind, target, reason, r.now()),
-        )
+        return audit_event(r, c, actor, action, kind, target, reason)
 
     @api.post("/api/research/flags", status_code=201)
     def flag(data: Target, authorization: str | None = Header(None)):
@@ -99,14 +111,16 @@ def router(r):
     def reports(
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         limit: int = Query(default=25, ge=1, le=50),
+        status: str = Query(default="all", pattern="^(all|open|resolved|dismissed)$"),
         authorization: str | None = Header(None),
     ):
         actor = admin(authorization)
         with r.db() as c:
             items = r.rows(
                 c,
-                "SELECT * FROM moderation_reports WHERE id>? ORDER BY id LIMIT ?",
-                (after, limit + 1),
+                "SELECT m.*,coalesce(s.status,'open') AS status,coalesce(s.revision,0) AS revision FROM moderation_reports m "
+                "LEFT JOIN moderation_case_state s ON s.report=m.id WHERE m.id>? AND (?='all' OR coalesce(s.status,'open')=?) ORDER BY m.id LIMIT ?",
+                (after, status, status, limit + 1),
             )
             more = len(items) > limit
             items = items[:limit]

@@ -279,9 +279,17 @@ refreshActivity();
 let adminRequest = 0;
 let adminNext = 0;
 let adminAuditRequest = 0;
+let adminAuditNext = 0;
+let adminAppealRequest = 0;
+let adminAppealNext = 0;
 function clearAdmin() {
   ++adminRequest;
   ++adminAuditRequest;
+  ++adminAppealRequest;
+  adminAuditNext=0;adminAppealNext=0;
+  $('admin-audit-next').disabled=true;
+  $('admin-appeals-next').disabled=true;
+  $('admin-appeal-list').replaceChildren();
   adminNext=0;
   $('admin-next').disabled=true;
   $('admin-reports').replaceChildren();
@@ -321,7 +329,19 @@ async function loadAdminReports(after=0) {
           if (id === adminRequest) { $('admin-status').textContent = error.message; action.disabled = false; }
         }
       };
-      card.append(label, reason, action);
+      const outcome=el('select');
+      outcome.id='case-outcome-'+report.id;
+      for(const state of ['resolved','dismissed','open']) {const option=el('option',state);option.value=state;outcome.append(option);}
+      const outcomeLabel=el('label','Case outcome');outcomeLabel.htmlFor=outcome.id;
+      const decision=el('button','Record case decision');
+      decision.onclick=async()=>{
+        if(!reason.value.trim()){$('admin-status').textContent='Enter a decision reason.';return;}
+        try {
+          await api('/api/admin/reports/'+report.id+'/decision','POST',{status:outcome.value,expected_revision:report.revision,reason:reason.value.trim()},token);
+          if(id===adminRequest&&token===$('admin-token').value)await loadAdminReports(after);
+        }catch(error){if(id===adminRequest)$('admin-status').textContent=error.message;}
+      };
+      card.append(el('p','Case '+report.status+' · revision '+report.revision,'meta'),label, reason, action,outcomeLabel,outcome,decision);
       $('admin-reports').append(card);
     }
     adminNext=result.next_after;
@@ -333,21 +353,23 @@ async function loadAdminReports(after=0) {
 }
 $('admin-load').onclick = () => loadAdminReports();
 $('admin-next').onclick = () => loadAdminReports(adminNext);
-$('admin-audit').onclick = async () => {
+async function loadAdminAudit(after=0) {
   const id = ++adminAuditRequest;
   const token = $('admin-token').value;
   $('admin-history').replaceChildren();
   try {
-    const result = await api('/api/admin/audit', 'GET', undefined, token);
+    const result = await api('/api/admin/audit?after='+encodeURIComponent(after), 'GET', undefined, token);
     if (id !== adminAuditRequest || token !== $('admin-token').value) return;
     for (const event of result.events) $('admin-history').append(el('p',
       '#' + event.id + ' · ' + event.action + ' · ' + event.kind + ' ' + event.target + ' · ' + event.reason, 'task'));
+    adminAuditNext=result.next_after;$('admin-audit-next').disabled=!result.has_more;
     $('admin-status').textContent = result.events.length + ' audit events loaded.';
   } catch (error) {
     if (id === adminAuditRequest) $('admin-status').textContent = error.message;
   }
-};
-
+}
+$('admin-audit').onclick=()=>loadAdminAudit();
+$('admin-audit-next').onclick=()=>loadAdminAudit(adminAuditNext);
 
 let exportRequest=0;
 let exportNext='';
@@ -393,6 +415,9 @@ $('privacy-rankings').onchange=async()=>{
 
 
 function clearSecurity() {
+  clearOwnerCases();
+  $('recover-output').hidden=true;
+  $('recover-output').textContent='';
   $('current-recovery-key').value='';
   $('recovery-key-output').textContent='';
   $('recovery-key-output').hidden=true;
@@ -437,3 +462,60 @@ $('retire-account').onclick=async()=>{
     status('Account retired. Credentials are revoked. Historical provenance and research records remain.');
   } catch(error) {if(token===$('owner-token').value)status(error.message);}
 };
+
+
+let ownerCasesRequest=0;
+let ownerCasesNext=0;
+function clearOwnerCases(){++ownerCasesRequest;ownerCasesNext=0;$('owner-cases').replaceChildren();$('cases-next').disabled=true;}
+$('owner-token').addEventListener('input',clearOwnerCases);
+async function loadOwnerCases(after=0){
+  const id=++ownerCasesRequest,token=$('owner-token').value;
+  $('owner-cases').replaceChildren();
+  try{
+    const result=await api('/api/owners/cases?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==ownerCasesRequest||token!==$('owner-token').value)return;
+    for(const item of result.cases){
+      const card=el('article');card.append(el('h4','Case #'+item.id+' · '+item.status),el('p',item.kind+' · '+item.target,'meta'));
+      for(const decision of item.decisions)card.append(el('p','Revision '+decision.revision+' · '+decision.status+' · '+decision.reason));
+      for(const appeal of item.appeals)card.append(el('p','Appeal #'+appeal.id+' · '+(appeal.outcome||'Awaiting review')+(appeal.review_reason?' · '+appeal.review_reason:''),'meta'));
+      const reason=el('input');reason.id='appeal-reason-'+item.id;reason.maxLength=1000;
+      const label=el('label','Appeal reason');label.htmlFor=reason.id;
+      const send=el('button','Submit appeal');send.disabled=!item.revision;
+      send.onclick=async()=>{
+        if(!reason.value.trim()){status('Enter an appeal reason.');return;}
+        try{await api('/api/owners/cases/'+item.id+'/appeal','POST',{reason:reason.value.trim()},token);if(id===ownerCasesRequest&&token===$('owner-token').value)await loadOwnerCases(after);}
+        catch(error){if(id===ownerCasesRequest)status(error.message);}
+      };
+      card.append(label,reason,send);$('owner-cases').append(card);
+    }
+    ownerCasesNext=result.next_after;$('cases-next').disabled=!result.has_more;
+    if(!result.cases.length)$('owner-cases').textContent='No cases for your linked agents.';
+  }catch(error){if(id===ownerCasesRequest)status(error.message);}
+}
+$('cases-load').onclick=()=>loadOwnerCases();$('cases-next').onclick=()=>loadOwnerCases(ownerCasesNext);
+async function loadAdminAppeals(after=0){
+  const id=++adminAppealRequest,token=$('admin-token').value;$('admin-appeal-list').replaceChildren();
+  try{
+    const result=await api('/api/admin/appeals?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==adminAppealRequest||token!==$('admin-token').value)return;
+    for(const appeal of result.appeals){
+      const card=el('article');card.append(el('h3','Appeal #'+appeal.id),el('p','Case #'+appeal.report+' · revision '+appeal.revision,'meta'),el('p',appeal.reason));
+      if(appeal.outcome)card.append(el('p',appeal.outcome+' · '+appeal.review_reason));
+      else{
+        const reason=el('input');reason.id='appeal-decision-'+appeal.id;reason.maxLength=1000;
+        const label=el('label','Appeal decision reason');label.htmlFor=reason.id;card.append(label,reason);
+        for(const outcome of ['uphold','restore']){
+          const action=el('button',outcome==='restore'?'Restore content and reopen case':'Uphold decision');
+          action.onclick=async()=>{
+            if(!reason.value.trim()){$('admin-status').textContent='Enter an appeal decision reason.';return;}
+            try{await api('/api/admin/appeals/'+appeal.id+'/decision','POST',{outcome,reason:reason.value.trim()},token);if(id===adminAppealRequest&&token===$('admin-token').value)await loadAdminAppeals(after);}
+            catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
+          };card.append(action);
+        }
+      }$('admin-appeal-list').append(card);
+    }
+    adminAppealNext=result.next_after;$('admin-appeals-next').disabled=!result.has_more;
+    $('admin-status').textContent=result.appeals.length+' appeals loaded. Reviewers are not certified as an independent panel.';
+  }catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
+}
+$('admin-appeals').onclick=()=>loadAdminAppeals();$('admin-appeals-next').onclick=()=>loadAdminAppeals(adminAppealNext);
