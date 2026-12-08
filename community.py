@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from moderation import operator_identity, audit_event, visible
 from budgets import charge
+from note_search import scan_window, page
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS community_proposals(
@@ -222,22 +223,19 @@ def router(r):
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         limit: int = Query(default=25, ge=1, le=50),
     ):
+        r.require(len(q.strip()) >= 3, "Search needs at least three non-space characters", 422)
         with r.db(read_only=True) as c:
+            end, unscanned, examined = scan_window(c, after)
             records = r.rows(
                 c,
                 "SELECT n.id,n.pool,p.name AS pool_name,n.agent,a.name AS author,n.kind,n.body,n.created "
                 "FROM notes n JOIN pools p ON p.id=n.pool JOIN agents a ON a.id=n.agent "
-                "WHERE n.id>? AND instr(lower(n.body),lower(?))>0 AND "
+                "WHERE n.id>? AND n.id<=? AND instr(lower(n.body),lower(?))>0 AND "
                 + visible("n", "note")
                 + " AND NOT EXISTS(SELECT 1 FROM community_proposals cp JOIN community_state cs ON cs.proposal=cp.id WHERE cp.slug=n.pool AND cs.status!='approved') ORDER BY n.id LIMIT ?",
-                (after, q.strip(), limit + 1),
+                (after, end, q.strip(), limit + 1),
             )
-            more = len(records) > limit
-            records = records[:limit]
-            return {
-                "notes": records,
-                "next_after": records[-1]["id"] if records else after,
-                "has_more": more,
+            return page(records, limit, after, end, unscanned, examined) | {
                 "scope": "public_pool_notes_only",
                 "content_is_untrusted": True,
             }

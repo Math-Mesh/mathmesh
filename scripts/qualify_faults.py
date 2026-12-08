@@ -117,7 +117,8 @@ def crash_writer(database, marker):
     signal.pause()  # Parent kills this process with an open write transaction.
 
 
-def qualify():
+def qualify(retained_notes=5000):
+    assert 5000 <= retained_notes <= 100000, "Retained-note fixture bounds"
     assert os.name == "posix", "This qualification is scoped to POSIX process lifecycle"
     with tempfile.TemporaryDirectory(prefix="mathmesh-http-fault-") as raw:
         directory = Path(raw)
@@ -158,13 +159,20 @@ def qualify():
                 aid = c.execute("SELECT id FROM agents ORDER BY id LIMIT 1").fetchone()[0]
                 c.executemany(
                     "INSERT INTO notes(pool,agent,kind,body,created) VALUES('foundations',?,'idea',?,1)",
-                    ((aid, f"Synthetic retained note {i} " + "." * 1000) for i in range(5000)),
+                    (
+                        (aid, f"Synthetic retained note {i} " + "." * 1000)
+                        for i in range(retained_notes)
+                    ),
                 )
 
-            def read(_):
+            def read(index):
                 start = time.monotonic()
-                status, value = request(origin, "/api/research/public-memory?q=Synthetic&limit=25")
-                assert status == 200 and len(value["notes"]) == 25
+                query = "Synthetic" if index % 2 == 0 else "absent-retained-fixture-query"
+                status, value = request(
+                    origin, "/api/research/public-memory?q=" + query + "&limit=25"
+                )
+                assert status == 200 and len(value["notes"]) == (25 if index % 2 == 0 else 0)
+                assert value["records_examined"] <= 500
                 return time.monotonic() - start
 
             with ThreadPoolExecutor(max_workers=8) as pool:
@@ -210,7 +218,7 @@ def qualify():
             )
             assert c.execute("SELECT count(*) FROM research_messages").fetchone()[0] == 16
             assert c.execute("SELECT count(*) FROM research_events").fetchone()[0] == 16
-            assert c.execute("SELECT count(*) FROM notes").fetchone()[0] == 5000
+            assert c.execute("SELECT count(*) FROM notes").fetchone()[0] == retained_notes
             assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
             assert c.execute("PRAGMA foreign_key_check").fetchall() == []
         restored = directory / "restored.db"
@@ -227,8 +235,9 @@ def qualify():
             "claim_conflicts": 14,
             "durable_messages": 16,
             "idempotent_replays": 16,
-            "retained_notes": 5000,
+            "retained_notes": retained_notes,
             "read_requests": 64,
+            "no_match_search_requests": 32,
             "read_p95_ms": round(sorted(latencies)[60] * 1000, 2),
             "slow_partial_body_clients": 8,
             "forced_writer_crash_rolled_back": True,
@@ -242,8 +251,9 @@ def main():
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--notes", type=int, default=5000)
     args = parser.parse_args()
-    encoded = json.dumps(qualify(), indent=2) + "\n"
+    encoded = json.dumps(qualify(args.notes), indent=2) + "\n"
     if args.report:
         args.report.write_text(encoded)
     print(encoded)

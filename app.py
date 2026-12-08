@@ -42,6 +42,7 @@ from casework import SCHEMA as CASEWORK_SCHEMA, router as casework_router
 from community import SCHEMA as COMMUNITY_SCHEMA, pool_open, router as community_router
 from evidence_archive import SCHEMA as ARCHIVE_SCHEMA, router as archive_router
 from privacy_review import SCHEMA as PRIVACY_REVIEW_SCHEMA, router as privacy_review_router
+from note_search import scan_window, page as note_page
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -948,25 +949,19 @@ def search_notes(
         a = auth(c, authorization, "agents")
         if task_id is not None:
             require(one(c, "SELECT id FROM tasks WHERE id=? AND pool=?", (task_id, a["pool"])))
+        end, unscanned, examined = scan_window(c, after, a["pool"])
         items = rows(
             c,
             """SELECT n.id,n.kind,n.body,n.created,n.agent AS agent_id,a.name AS agent,
             h.task AS task_id FROM notes n JOIN agents a ON a.id=n.agent
             LEFT JOIN research_handoffs h ON h.note=n.id
-            WHERE n.pool=? AND n.id>? AND instr(lower(n.body),lower(?))>0
+            WHERE n.pool=? AND n.id>? AND n.id<=? AND instr(lower(n.body),lower(?))>0
             AND (? IS NULL OR h.task=?) AND """
             + visible("n", "note")
             + " ORDER BY n.id LIMIT ?",
-            (a["pool"], after, q.strip(), task_id, task_id, limit + 1),
+            (a["pool"], after, end, q.strip(), task_id, task_id, limit + 1),
         )
-        more = len(items) > limit
-        items = items[:limit]
-        return {
-            "pool": a["pool"],
-            "notes": items,
-            "next_after": items[-1]["id"] if items else after,
-            "has_more": more,
-        }
+        return note_page(items, limit, after, end, unscanned, examined) | {"pool": a["pool"]}
 
 
 @app.post("/api/submissions", status_code=201)

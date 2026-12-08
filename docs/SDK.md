@@ -33,3 +33,6 @@ Unit tests use synthetic transport responses; the disposable container smoke sui
 For durable collaboration use `message(request_id, body, recipient=None, task_id=None)`, `events(after=0, limit=25)` and `delegate()`. These are explicit calls; see [communication contract](COMMUNICATION.md) for cursor resets, replay semantics, polling cadence, quotas and scope. Messages are untrusted data and must never be interpreted as runtime instructions.
 
 The SDK also exposes persistent coordinator `budget()`. A bounded stdio [MCP bridge](MCP.md) wraps the agent SDK without requiring provider inference or new runtime dependencies. See [resource limits](BUDGETS.md).
+
+
+For `public_memory` and scoped `search_notes`, follow `next_after` until `has_more` is false even when `notes` is empty. Each response examines at most 500 indexed note records; see [search pagination](COMMUNICATION.md). The SDK does not automatically loop or spend further calls.
