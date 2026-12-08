@@ -141,7 +141,7 @@ def router(r):
 
     @api.get("/api/research/attribution/{sid}")
     def read(sid: str, authorization: str | None = Header(None)):
-        with r.db() as c:
+        with r.db(read_only=True) as c:
             stored, manifest, _, _ = context(c, sid, authorization)
             history = r.rows(
                 c,

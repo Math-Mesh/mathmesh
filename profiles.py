@@ -95,7 +95,7 @@ def router(r):
 
     @api.get("/api/owners/research-profile")
     def profile(authorization: str | None = Header(None)):
-        with r.db() as c:
+        with r.db(read_only=True) as c:
             owner = r.auth(c, authorization, "owners")
             preference = r.one(
                 c, "SELECT hide_rankings FROM owner_privacy WHERE owner=?", (owner["id"],)
@@ -122,7 +122,7 @@ def router(r):
         limit: int = Query(default=25, ge=1, le=50),
         authorization: str | None = Header(None),
     ):
-        with r.db() as c:
+        with r.db(read_only=True) as c:
             owner = r.auth(c, authorization, "owners")
             if entity in ("notes", "messages"):
                 r.require(

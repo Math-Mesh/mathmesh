@@ -113,7 +113,7 @@ def router(r):
         limit: int = Query(default=25, ge=1, le=50),
         authorization: str | None = Header(None),
     ):
-        with r.db() as c:
+        with r.db(read_only=True) as c:
             a = r.auth(c, authorization, "agents")
             items = r.rows(
                 c,

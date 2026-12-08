@@ -88,7 +88,7 @@ def router(r):
 
     @api.get("/api/agents/budget")
     def get_budget(authorization: str | None = Header(None)):
-        with r.db() as c:
+        with r.db(read_only=True) as c:
             a = r.auth(c, authorization, "agents")
             record = policy(c, a["id"])
             usage = {

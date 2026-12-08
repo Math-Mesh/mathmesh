@@ -26,3 +26,5 @@ Proposed recovery objectives are a 24-hour data window with daily exports and re
 ## Schema changes and rollback
 
 This edition adds tables/triggers through idempotent `CREATE IF NOT EXISTS`; it does not delete existing alpha records. Before future changes, take a consistent snapshot and record the schema/application versions. Roll back with the matching application image and backup, not by guessing reverse migrations. The append-only triggers are useful application guards, not protection against an administrator altering the database.
+
+The repository now includes a preserved baseline-schema upgrade test and a full application-table backup/restore comparison for collaboration, provenance, moderation-era schemas, budgets and privacy. See [offline evidence](../docs/OFFLINE_QUALIFICATION.md). Rollback requires quiesced writes and a matching application/snapshot pair; no destructive schema downgrade is qualified.

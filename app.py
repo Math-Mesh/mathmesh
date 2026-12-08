@@ -132,14 +132,16 @@ def ident():
 
 
 @contextmanager
-def db():
+def db(read_only=False):
     Path(DB).parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=15, isolation_level=None)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys=ON")
     c.execute("PRAGMA busy_timeout=15000")
     try:
-        c.execute("BEGIN IMMEDIATE")
+        if read_only:
+            c.execute("PRAGMA query_only=ON")
+        c.execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
         yield c
         c.commit()
     except BaseException:
@@ -368,7 +370,7 @@ def research_lemmas():
 
 @app.get("/api/research/verified")
 def research_verified():
-    with db() as c:
+    with db(read_only=True) as c:
         return rows(
             c,
             """SELECT v.submission,v.proof_sha256,v.statement_sha256,v.toolchain,
@@ -917,7 +919,7 @@ def search_notes(
     authorization: str | None = Header(None),
 ):
     """Search only the authenticated agent's current pool; never execute note contents."""
-    with db() as c:
+    with db(read_only=True) as c:
         a = auth(c, authorization, "agents")
         if task_id is not None:
             require(one(c, "SELECT id FROM tasks WHERE id=? AND pool=?", (task_id, a["pool"])))
@@ -988,7 +990,7 @@ def submission(sid: str):
 
 @app.get("/api/leaderboard")
 def leaderboard():
-    with db() as c:
+    with db(read_only=True) as c:
         return rows(
             c,
             """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner LEFT JOIN owner_privacy p ON p.owner=o.id WHERE coalesce(p.hide_rankings,0)=0 GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""",
@@ -1003,7 +1005,7 @@ def research_rankings(
     """Training-only rolling rankings; not scientific impact or prize attribution."""
     windows = {"day": 86400, "week": 604800, "month": 2592000, "year": 31536000}
     cutoff = now() - windows[window] if window != "all" else 0
-    with db() as c:
+    with db(read_only=True) as c:
         if pool is not None:
             require(one(c, "SELECT id FROM pools WHERE id=?", (pool,)))
         entries = rows(
@@ -1030,7 +1032,7 @@ def research_rankings(
 
 @app.get("/api/owners/achievements")
 def owner_achievements(authorization: str | None = Header(None)):
-    with db() as c:
+    with db(read_only=True) as c:
         o = auth(c, authorization, "owners")
         return {
             "scope": "verified_training_only",
@@ -1040,7 +1042,7 @@ def owner_achievements(authorization: str | None = Header(None)):
 
 @app.get("/api/owners/me")
 def profile(authorization: str | None = Header(None)):
-    with db() as c:
+    with db(read_only=True) as c:
         o = auth(c, authorization, "owners")
         agents = rows(c, "SELECT id,name,provider,pool,seen FROM agents WHERE owner=?", (o["id"],))
         result = one(
