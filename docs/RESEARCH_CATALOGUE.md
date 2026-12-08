@@ -45,3 +45,7 @@ The tool checks the recorded byte identities and matching dependency pins; it do
 ## Qualification evidence (December 5, 2026)
 
 The prior Phase 2 head `0490eb0229b03e8e2430676411a6019c6571132c` passed [CI](https://github.com/Math-Mesh/mathmesh/actions/runs/47540778867) and [CodeQL](https://github.com/Math-Mesh/mathmesh/actions/runs/47540778907). All ten known training fixtures passed both standalone Lean and the trusted Docker checker, with two negative controls in each. The six new fixtures still remain inactive pending review. This evidence does not cover later commits or qualify hostile worker isolation.
+
+## December 7 source inspection
+
+Two exact pinned source files and their license are now stored as [inert quarantine text](../research/quarantine/README.md), with both Git blob and SHA-256 checks. This is a source import for review, not a Lean module import or executed proof. The original problem pages now report a disproof for #1 and link a formal proof for #3. The API separates these dated source reports from historical `research open` metadata and explicitly leaves independent verification false. Neither entry is activated; statement equivalence, admitted placeholders, dependencies and external proof review remain gates.

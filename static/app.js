@@ -58,7 +58,9 @@ async function refreshCatalogue() {
       const link = el('a', 'Pinned upstream source', 'secondary');
       link.href = item.source_url;
       card.append(el('div', 'QUARANTINED — INACTIVE', 'eyebrow'), el('h3', item.title),
-        el('p', item.declaration, 'meta'), el('p', item.review_notes, 'muted'), link);
+        el('p', item.declaration, 'meta'), el('p', item.review_notes, 'muted'),
+        el('p', 'Source: ' + item.source_license + ' · Status checked ' + item.status_review.checked_on +
+          ' · Independent verification pending', 'meta'), link);
       $('upstream-list').append(card);
     }
     $('catalogue-status').textContent = items.length + ' matching catalogue entries.';

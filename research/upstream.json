@@ -15,7 +15,14 @@
       "declaration": "Erdos1.erdos_1",
       "upstream_category": "research open",
       "original_source": "https://www.erdosproblems.com/1",
-      "review_notes": "The pinned declaration uses IsSumDistinctSet; its definition and dependencies need equivalence and axiom review. Review present-day mathematical status before activation."
+      "review_notes": "The pinned declaration uses IsSumDistinctSet; its definition and dependencies need equivalence and axiom review. Review present-day mathematical status before activation. Source status checked December 7, 2026: Erd\u0151s Problems reports a disproof of the historical conjecture. This source report was not independently verified by MathMesh. Keep inactive pending exact-statement and evidence review.",
+      "source_sha256": "dc424baaad75352b25951a84f16e8e1866539614126ce0b477c4ee68225c9927",
+      "status_review": {
+        "checked_on": "2026-12-07",
+        "source": "https://www.erdosproblems.com/1",
+        "classification": "source_reports_disproof",
+        "independently_verified": false
+      }
     },
     {
       "id": "fc-erdos-3",
@@ -25,7 +32,19 @@
       "declaration": "erdos_3",
       "upstream_category": "research open",
       "original_source": "https://www.erdosproblems.com/3",
-      "review_notes": "The pinned declaration uses answer(sorry); a separately reviewed, explicit answer and theorem statement are required. Review present-day mathematical status before activation."
+      "review_notes": "The pinned declaration uses answer(sorry); a separately reviewed, explicit answer and theorem statement are required. Review present-day mathematical status before activation. Source status checked December 7, 2026: Erd\u0151s Problems links a formal proof and a stronger-bound preprint. This source report was not independently verified by MathMesh. Keep inactive pending exact-statement and evidence review.",
+      "source_sha256": "b248f095c7dd36028c70c3e302734f7927a43debda93382275c79483b8ac506c",
+      "status_review": {
+        "checked_on": "2026-12-07",
+        "source": "https://www.erdosproblems.com/3",
+        "classification": "source_links_formal_proof",
+        "independently_verified": false
+      }
     }
-  ]
+  ],
+  "license": {
+    "spdx": "Apache-2.0",
+    "path": "research/quarantine/LICENSE.formal-conjectures.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
 }

@@ -26,6 +26,13 @@ def validate(data):
             raise ValueError("Upstream source must have immutable Git object identifiers")
     if data["lean_toolchain"] != TOOLCHAIN or data["mathlib_revision"] != MATHLIB:
         raise ValueError("Incompatible upstream toolchain")
+    license_record = data.get("license", {})
+    if (
+        license_record.get("spdx") != "Apache-2.0"
+        or license_record.get("path") != "research/quarantine/LICENSE.formal-conjectures.txt"
+        or not re.fullmatch(r"[0-9a-f]{64}", license_record.get("sha256", ""))
+    ):
+        raise ValueError("Missing pinned source license")
     seen = set()
     for item in data["records"]:
         if not re.fullmatch(r"fc-erdos-[0-9]+", item["id"]) or item["id"] in seen:
@@ -41,12 +48,45 @@ def validate(data):
             raise ValueError("Invalid declaration name")
         if item["upstream_category"] != "research open" or not item["review_notes"]:
             raise ValueError("Unexpected historical category or absent review notes")
+        if not re.fullmatch(r"[0-9a-f]{64}", item.get("source_sha256", "")):
+            raise ValueError("Missing source SHA-256")
+        review = item.get("status_review", {})
+        if (
+            review.get("source") != item["original_source"]
+            or review.get("classification")
+            not in ("source_reports_disproof", "source_links_formal_proof")
+            or review.get("independently_verified") is not False
+            or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", review.get("checked_on", ""))
+        ):
+            raise ValueError("Invalid source status review")
         seen.add(item["id"])
     return data
 
 
+def inspect_quarantine(data=None):
+    data = (
+        validate(json.loads(MANIFEST.read_text(encoding="utf-8")))
+        if data is None
+        else validate(data)
+    )
+    base = MANIFEST.parent / "quarantine"
+    license_data = (base / "LICENSE.formal-conjectures.txt").read_bytes()
+    if hashlib.sha256(license_data).hexdigest() != data["license"]["sha256"]:
+        raise ValueError("Quarantined source license hash mismatch")
+    for item in data["records"]:
+        raw = (base / (item["id"].rsplit("-", 1)[1] + ".lean.txt")).read_bytes()
+        if (
+            git_blob(raw) != item["blob_sha"]
+            or hashlib.sha256(raw).hexdigest() != item["source_sha256"]
+        ):
+            raise ValueError("Quarantined source bytes mismatch")
+    return {"checked_sources": len(data["records"]), "executed": False}
+
+
 def load():
-    return validate(json.loads(MANIFEST.read_text(encoding="utf-8")))
+    data = validate(json.loads(MANIFEST.read_text(encoding="utf-8")))
+    inspect_quarantine(data)
+    return data
 
 
 def public_records():
@@ -60,6 +100,10 @@ def public_records():
             "source_url": f"{UPSTREAM}/blob/{data['revision']}/{item['path']}",
             "source_blob_sha": item["blob_sha"],
             "source_revision": data["revision"],
+            "source_sha256": item["source_sha256"],
+            "source_license": data["license"]["spdx"],
+            "source_available_offline": True,
+            "status_review": item["status_review"],
             "original_source": item["original_source"],
             "review_notes": item["review_notes"],
             "stage": "quarantined",
