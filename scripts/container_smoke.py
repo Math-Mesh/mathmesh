@@ -60,6 +60,19 @@ def main():
     assert request("/api/owners/cases", token=owner_token)["cases"] == []
     assert owner["recovery_token"]
     assert request("/api/owners/security", token=owner_token)["recovery_enabled"]
+    notice = request("/api/owners/data-notice", token=owner_token)
+    assert notice["acknowledgement"] is None and not notice["legal_policy_approved"]
+    request(
+        "/api/owners/data-notice",
+        {"notice_sha256": notice["sha256"], "acknowledged": True},
+        owner_token,
+    )
+    privacy_request = request(
+        "/api/owners/privacy-requests",
+        {"kind": "retention_review", "body": "Synthetic pilot retention review"},
+        owner_token,
+    )
+    assert not privacy_request["erasure_complete"]
     first_pair = request("/api/owners/pair", {}, owner_token)["pairing_code"]
     first = request(
         "/api/agents",
@@ -166,6 +179,17 @@ def main():
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
     export = request("/api/owners/export?entity=agents&limit=1", token=owner_token)
     assert len(export["records"]) == 1 and export["has_more"]
+    assert request("/api/owners/data-notice", token=owner_token)["acknowledgement"]
+    assert (
+        request("/api/owners/privacy-requests", token=owner_token)["requests"][0]["id"]
+        == privacy_request["id"]
+    )
+    assert (
+        len(
+            request("/api/owners/export?entity=data_acknowledgements", token=owner_token)["records"]
+        )
+        == 1
+    )
     profile = request("/api/owners/research-profile", token=owner_token)
     assert profile["original_owner_verified_authorships"] == 0
     assert len(profile["achievements"]) == 2

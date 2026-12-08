@@ -285,6 +285,7 @@ let adminAppealNext = 0;
 let adminPoolRequest = 0;
 let adminPoolNext = 0;
 function clearAdmin() {
+  clearAdminPrivacy();
   ++adminRequest;
   ++adminAuditRequest;
   ++adminAppealRequest;
@@ -420,6 +421,7 @@ $('privacy-rankings').onchange=async()=>{
 
 
 function clearSecurity() {
+  clearPrivacyReview();
   clearOwnerPools();
   clearOwnerCases();
   $('recover-output').hidden=true;
@@ -572,3 +574,51 @@ async function loadAdminPools(after=0){
   }catch(error){if(id===adminPoolRequest)$('admin-status').textContent=error.message;}
 }
 $('admin-pools').onclick=()=>loadAdminPools();$('admin-pools-next').onclick=()=>loadAdminPools(adminPoolNext);
+
+
+let privacyReviewRequest=0,privacyReviewNext=0,noticeSha=null,publicationSelection=null,publicationRequest=0;
+let adminPrivacyRequest=0,adminPrivacyNext=0;
+function clearPrivacyReview(){++privacyReviewRequest;++publicationRequest;privacyReviewNext=0;noticeSha=null;publicationSelection=null;$('notice-output').textContent='';$('notice-output').hidden=true;$('notice-acknowledge').checked=false;$('notice-acknowledge').disabled=true;$('notice-save').disabled=true;$('publication-output').textContent='';$('publication-output').hidden=true;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;$('privacy-request-list').replaceChildren();$('privacy-requests-next').disabled=true;$('privacy-request-body').value='';}
+function clearAdminPrivacy(){++adminPrivacyRequest;adminPrivacyNext=0;$('admin-privacy-list').replaceChildren();$('admin-privacy-next').disabled=true;}
+$('notice-load').onclick=async()=>{
+  const id=++privacyReviewRequest,token=$('owner-token').value;
+  try{const result=await api('/api/owners/data-notice','GET',undefined,token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;noticeSha=result.sha256;$('notice-output').textContent=JSON.stringify(result,null,2);$('notice-output').hidden=false;$('notice-acknowledge').disabled=false;$('notice-acknowledge').checked=false;$('notice-save').disabled=false;}catch(e){status(e.message)}
+};
+$('notice-save').onclick=async()=>{
+  if(!noticeSha||!$('notice-acknowledge').checked){status('Read and acknowledge the current data notice first.');return;}
+  const id=privacyReviewRequest,token=$('owner-token').value;
+  try{await api('/api/owners/data-notice','POST',{notice_sha256:noticeSha,acknowledged:true},token);if(id===privacyReviewRequest&&token===$('owner-token').value)status('Data notice acknowledged. Scientific publication remains unauthorized.');}catch(e){status(e.message)}
+};
+async function loadPrivacyRequests(after=0){
+  const id=++privacyReviewRequest,token=$('owner-token').value;$('privacy-request-list').replaceChildren();
+  try{const result=await api('/api/owners/privacy-requests?after='+after,'GET',undefined,token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;
+    for(const request of result.requests){const card=el('article');card.append(el('h4',request.kind+' · '+request.status),el('p',request.body),el('p','Review does not complete erasure.','muted'));for(const response of request.responses)card.append(el('p',response.status+' · '+response.body));$('privacy-request-list').append(card);}
+    if(!result.requests.length)$('privacy-request-list').textContent='No privacy requests.';privacyReviewNext=result.next_after;$('privacy-requests-next').disabled=!result.has_more;
+  }catch(e){status(e.message)}
+}
+$('privacy-requests-load').onclick=()=>loadPrivacyRequests();$('privacy-requests-next').onclick=()=>loadPrivacyRequests(privacyReviewNext);
+$('privacy-request-send').onclick=async()=>{
+  const id=privacyReviewRequest,token=$('owner-token').value;
+  try{await api('/api/owners/privacy-requests','POST',{kind:$('privacy-request-kind').value,body:$('privacy-request-body').value},token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;$('privacy-request-body').value='';await loadPrivacyRequests();status('Privacy review request recorded. No records were erased.');}catch(e){status(e.message)}
+};
+$('publication-submission').addEventListener('input',()=>{++publicationRequest;publicationSelection=null;$('publication-output').textContent='';$('publication-output').hidden=true;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;});
+$('publication-load').onclick=async()=>{
+  const id=++publicationRequest,token=$('owner-token').value,sid=$('publication-submission').value;publicationSelection=null;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;
+  try{const result=await api('/api/owners/publication-review/'+encodeURIComponent(sid),'GET',undefined,token);if(id!==publicationRequest||token!==$('owner-token').value)return;publicationSelection=result;$('publication-output').textContent=JSON.stringify(result,null,2);$('publication-output').hidden=false;$('publication-allow').disabled=!result.artifact_sha256;$('publication-withdraw').disabled=!result.artifact_sha256;}catch(e){status(e.message)}
+};
+async function recordPublicationIntent(intent){
+  const selection=publicationSelection,id=publicationRequest,token=$('owner-token').value;if(!selection)return;
+  try{await api('/api/owners/publication-review/'+encodeURIComponent(selection.submission),'POST',{manifest_sha256:selection.manifest_sha256,artifact_sha256:selection.artifact_sha256,intent},token);if(id===publicationRequest&&token===$('owner-token').value){await $('publication-load').onclick();status('Review intent recorded. Scientific publication remains unauthorized.');}}catch(e){status(e.message)}
+}
+$('publication-allow').onclick=()=>recordPublicationIntent('allow_review');$('publication-withdraw').onclick=()=>recordPublicationIntent('withdraw');
+async function loadAdminPrivacy(after=0){
+  const id=++adminPrivacyRequest,token=$('admin-token').value;$('admin-privacy-list').replaceChildren();
+  try{const result=await api('/api/admin/privacy-requests?after='+after,'GET',undefined,token);if(id!==adminPrivacyRequest||token!==$('admin-token').value)return;
+    for(const request of result.requests){const card=el('article');card.append(el('h3','Privacy case '+request.id+' · '+request.kind+' · '+request.status),el('p',request.body),el('p','Record a response; this action does not erase data or settle legal rights.','muted'));for(const response of request.responses)card.append(el('p',response.status+' · '+response.body));
+      const label=el('label','Privacy review response');const body=el('textarea');body.id='privacy-response-'+request.id;body.maxLength=2000;label.htmlFor=body.id;card.append(label,body);
+      for(const [name,state] of [['Request more information','needs_information'],['Record reviewed response','reviewed'],['Reopen privacy review','open']]){const button=el('button',name,'secondary');button.onclick=async()=>{try{await api('/api/admin/privacy-requests/'+request.id+'/response','POST',{expected_response_id:request.latest_response_id,status:state,body:body.value.trim()},token);if(id===adminPrivacyRequest&&token===$('admin-token').value)await loadAdminPrivacy(after);}catch(e){$('admin-status').textContent=e.message}};card.append(button);}
+      $('admin-privacy-list').append(card);
+    }adminPrivacyNext=result.next_after;$('admin-privacy-next').disabled=!result.has_more;$('admin-status').textContent=result.requests.length+' private privacy cases loaded.';
+  }catch(e){$('admin-status').textContent=e.message}
+}
+$('admin-privacy').onclick=()=>loadAdminPrivacy();$('admin-privacy-next').onclick=()=>loadAdminPrivacy(adminPrivacyNext);

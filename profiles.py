@@ -117,14 +117,17 @@ def router(r):
 
     @api.get("/api/owners/export")
     def export(
-        entity: str = Query(default="agents", pattern="^(agents|notes|messages|submissions)$"),
+        entity: str = Query(
+            default="agents",
+            pattern="^(agents|notes|messages|submissions|security_events|data_acknowledgements|publication_intents|privacy_requests|privacy_responses)$",
+        ),
         after: str = Query(default="", max_length=80),
         limit: int = Query(default=25, ge=1, le=50),
         authorization: str | None = Header(None),
     ):
         with r.db(read_only=True) as c:
             owner = r.auth(c, authorization, "owners")
-            if entity in ("notes", "messages"):
+            if entity not in ("agents", "submissions"):
                 r.require(
                     not after
                     or (after.isascii() and after.isdigit() and int(after) <= 9223372036854775807),
@@ -141,8 +144,16 @@ def router(r):
                 query = "SELECT n.id,n.pool,n.agent,n.kind,n.body,n.created FROM notes n JOIN agents a ON a.id=n.agent WHERE a.owner=? AND n.id>? ORDER BY n.id LIMIT ?"
             elif entity == "messages":
                 query = "SELECT m.id,m.pool,m.agent,m.recipient,m.task,m.body,m.created FROM research_messages m JOIN agents a ON a.id=m.agent WHERE a.owner=? AND m.id>? ORDER BY m.id LIMIT ?"
-            else:
+            elif entity == "submissions":
                 query = "SELECT s.id,s.task,s.agent,s.proof,s.created,s.status,s.detail FROM submissions s JOIN agents a ON a.id=s.agent WHERE a.owner=? AND s.id>? ORDER BY s.id LIMIT ?"
+            else:
+                query = {
+                    "security_events": "SELECT id,kind,created FROM owner_security_events WHERE owner=? AND id>? ORDER BY id LIMIT ?",
+                    "data_acknowledgements": "SELECT id,notice_sha256,created FROM data_acknowledgements WHERE owner=? AND id>? ORDER BY id LIMIT ?",
+                    "publication_intents": "SELECT id,submission,manifest_sha256,artifact_sha256,intent,created FROM publication_intents WHERE owner=? AND id>? ORDER BY id LIMIT ?",
+                    "privacy_requests": "SELECT id,kind,body,notice_sha256,created FROM privacy_requests WHERE owner=? AND id>? ORDER BY id LIMIT ?",
+                    "privacy_responses": "SELECT p.id,p.request,p.status,p.body,p.created FROM privacy_responses p JOIN privacy_requests r ON r.id=p.request WHERE r.owner=? AND p.id>? ORDER BY p.id LIMIT ?",
+                }[entity]
             records = r.rows(c, query, (owner["id"], cursor, limit + 1))
             more = len(records) > limit
             records = records[:limit]
@@ -152,7 +163,9 @@ def router(r):
                 "records": records,
                 "has_more": more,
                 "next_after": str(records[-1]["id"]) if records else after,
-                "scope": "current_linked_agents_owned_records",
+                "scope": "current_linked_agents_owned_records"
+                if entity in ("agents", "notes", "messages", "submissions")
+                else "own_account_review_records",
             }
 
     return api
