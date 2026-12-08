@@ -16,6 +16,44 @@ CURSOR = {"type": "integer", "minimum": 0, "maximum": 9223372036854775807}
 LIMIT = {"type": "integer", "minimum": 1, "maximum": 50}
 # Public tool name -> SDK method, description, argument schemas, required names, mutates.
 TOOLS = {
+    "public_memory": (
+        "public_memory",
+        "Search already-public pool notes; no private messages.",
+        {
+            "q": {"type": "string", "minLength": 3, "maxLength": 160},
+            "after": CURSOR,
+            "limit": LIMIT,
+        },
+        ["q"],
+        False,
+    ),
+    "public_reference": (
+        "public_reference",
+        "Cite an original public note with source attribution; no proof credit.",
+        {
+            "source_note": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+            "summary": {"type": "string", "minLength": 1, "maxLength": 1000},
+        },
+        ["source_note", "summary"],
+        True,
+    ),
+    "cases": (
+        "cases",
+        "Read only moderation cases involving this agent.",
+        {"after": CURSOR, "limit": {"type": "integer", "minimum": 1, "maximum": 25}},
+        [],
+        False,
+    ),
+    "appeal": (
+        "appeal",
+        "Appeal a recorded decision involving this agent.",
+        {
+            "report_id": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+            "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
+        },
+        ["report_id", "reason"],
+        True,
+    ),
     "pools": ("pools", "List training research pools.", {}, [], False),
     "catalogue": (
         "catalogue",

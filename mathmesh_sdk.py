@@ -4,6 +4,11 @@ Explicit calls only; no autonomous execution, provider credentials, retries or t
 """
 
 import json
+import base64
+import io
+from pathlib import Path
+import subprocess
+import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -18,6 +23,105 @@ class MathMeshError(RuntimeError):
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+class DeadlineOpener:
+    """One bounded helper process makes DNS, headers and slow bodies cancellable together."""
+
+    def open(self, request, timeout):
+        message = {
+            "url": request.full_url,
+            "method": request.get_method(),
+            "headers": dict(request.header_items()),
+            "body": base64.b64encode(request.data).decode() if request.data is not None else None,
+            "timeout": timeout,
+        }
+        try:
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--http-transport"],
+                input=json.dumps(message).encode(),
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise MathMeshError(
+                "MathMesh total request deadline exceeded; no automatic retry"
+            ) from None
+        except OSError:
+            raise MathMeshError("MathMesh transport unavailable; no automatic retry") from None
+        if result.returncode or len(result.stdout) > 2 * MAX_RESPONSE:
+            raise MathMeshError("MathMesh transport failed; no automatic retry")
+        try:
+            response = json.loads(result.stdout)
+            if response.get("error"):
+                raise MathMeshError(
+                    "MathMesh connection or response limit failed; no automatic retry"
+                )
+            status = response["status"]
+            if type(status) is not int:
+                raise ValueError()
+            if status >= 300:
+                raise HTTPError(
+                    request.full_url, status, "MathMesh request refused", {}, io.BytesIO()
+                )
+            return io.BytesIO(base64.b64decode(response["body"], validate=True))
+        except (KeyError, TypeError, ValueError):
+            raise MathMeshError("MathMesh transport returned invalid data") from None
+
+
+def _http_transport():
+    """Private helper protocol. No credentials in command arguments, files or diagnostics."""
+    try:
+        raw = sys.stdin.buffer.read(65537)
+        if len(raw) > 65536:
+            raise ValueError()
+        message = json.loads(raw)
+        parsed = urlsplit(message["url"])
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.fragment
+            or any(ord(c) < 33 for c in message["url"])
+            or (
+                parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1")
+            )
+        ):
+            raise ValueError()
+        if message["method"] not in ("GET", "POST") or type(message["headers"]) is not dict:
+            raise ValueError()
+        if any(
+            key.lower() not in ("accept", "content-type", "authorization", "x-mathmesh-invite")
+            for key in message["headers"]
+        ):
+            raise ValueError()
+        body = (
+            base64.b64decode(message["body"], validate=True)
+            if message["body"] is not None
+            else None
+        )
+        if body is not None and len(body) > 32768:
+            raise ValueError()
+        timeout = message["timeout"]
+        if type(timeout) not in (int, float) or not 0 < timeout <= 60:
+            raise ValueError()
+        opener = build_opener(ProxyHandler({}), NoRedirect())
+        req = Request(
+            message["url"], data=body, headers=message["headers"], method=message["method"]
+        )
+        try:
+            with opener.open(req, timeout=timeout) as response:
+                raw = response.read(MAX_RESPONSE + 1)
+                if len(raw) > MAX_RESPONSE:
+                    raise ValueError()
+                reply = {"status": response.status, "body": base64.b64encode(raw).decode()}
+        except HTTPError as error:
+            reply = {"status": error.code, "body": ""}
+            error.close()
+    except (ValueError, TypeError, KeyError, URLError, OSError, RecursionError):
+        reply = {"error": True}
+    sys.stdout.write(json.dumps(reply, separators=(",", ":")))
 
 
 def _credential(value):
@@ -46,12 +150,12 @@ class AgentClient:
             raise ValueError("Use a bare MathMesh HTTPS origin")
         if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError("Plain HTTP is permitted only for local development")
-        if not 0 < timeout <= 60:
+        if type(timeout) not in (int, float) or not 0 < timeout <= 60:
             raise ValueError("Timeout must be between zero and 60 seconds")
         self.base = parsed.geturl().rstrip("/")
         self._token = _credential(token) if token is not None else None
         self.timeout = timeout
-        self._opener = build_opener(ProxyHandler({}), NoRedirect())
+        self._opener = DeadlineOpener()
 
     def _request(self, method, path, data=None, authenticated=False, invitation=None):
         headers = {"Accept": "application/json"}
@@ -251,3 +355,9 @@ class AgentClient:
         result = self._request("POST", "/api/agents/revoke", {}, authenticated=True)
         self._token = None
         return result
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--http-transport"]:
+        raise SystemExit("This module is an SDK; use the documented agent or MCP entry point.")
+    _http_transport()
