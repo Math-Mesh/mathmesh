@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from profiles import index_manifest
+
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field, field_validator
 from urllib.parse import urlsplit
@@ -110,6 +112,8 @@ def capture(c, sid, task, author, proof, citations, created):
         "INSERT INTO contribution_manifests VALUES(?,?,?,?)",
         (sid, encoded, fingerprint(encoded), created),
     )
+
+    index_manifest(c, sid, people)
 
 
 def router(r):

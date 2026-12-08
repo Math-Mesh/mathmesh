@@ -8,8 +8,8 @@ $('quick').onclick=()=>copy(prompt());
 async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));box.append(item)}}
 async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
-$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;clearBoard();$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
-$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies(trophies.achievements);loadBoardAgents(p.agents,ownerToken);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
+$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;clearBoard();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
+$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
 
 let catalogueRequest = 0;
@@ -239,6 +239,9 @@ $('board-live').onchange = () => {
 $('owner-token').addEventListener('input', () => {
   clearBoard();
   $('profile-data').replaceChildren();
+  $('privacy-rankings').disabled=true;
+  $('privacy-rankings').checked=false;
+  resetExport();
   $('trophy-list').textContent = 'Load your profile to see achievements.';
   $('pair-code').hidden = true;
   $('pair-code').textContent = '';
@@ -274,21 +277,26 @@ $('activity-refresh').onclick = refreshActivity;
 refreshActivity();
 
 let adminRequest = 0;
+let adminNext = 0;
+let adminAuditRequest = 0;
 function clearAdmin() {
   ++adminRequest;
+  ++adminAuditRequest;
+  adminNext=0;
+  $('admin-next').disabled=true;
   $('admin-reports').replaceChildren();
   $('admin-history').replaceChildren();
   $('admin-status').textContent = 'Console cleared.';
 }
 $('admin-token').addEventListener('input', clearAdmin);
 $('admin-clear').onclick = () => { $('admin-token').value = ''; clearAdmin(); };
-async function loadAdminReports() {
+async function loadAdminReports(after=0) {
   const id = ++adminRequest;
   const token = $('admin-token').value;
   $('admin-reports').replaceChildren();
   $('admin-status').textContent = 'Loading reports…';
   try {
-    const result = await api('/api/admin/reports', 'GET', undefined, token);
+    const result = await api('/api/admin/reports?after=' + encodeURIComponent(after), 'GET', undefined, token);
     if (id !== adminRequest || token !== $('admin-token').value) return;
     for (const report of result.reports) {
       const card = el('article');
@@ -308,7 +316,7 @@ async function loadAdminReports() {
           await api('/api/admin/moderation', 'POST', {kind:report.kind, target:report.target,
             hidden:!report.hidden, reason:reason.value.trim()}, token);
           if (id !== adminRequest || token !== $('admin-token').value) return;
-          await loadAdminReports();
+          await loadAdminReports(after);
         } catch (error) {
           if (id === adminRequest) { $('admin-status').textContent = error.message; action.disabled = false; }
         }
@@ -316,24 +324,69 @@ async function loadAdminReports() {
       card.append(label, reason, action);
       $('admin-reports').append(card);
     }
-    $('admin-status').textContent = result.reports.length + ' reports loaded. ' +
-      (result.has_more ? 'More reports available through the paginated operator API.' : '');
+    adminNext=result.next_after;
+    $('admin-next').disabled=!result.has_more;
+    $('admin-status').textContent = result.reports.length + ' reports loaded.';
   } catch (error) {
     if (id === adminRequest) $('admin-status').textContent = error.message;
   }
 }
-$('admin-load').onclick = loadAdminReports;
+$('admin-load').onclick = () => loadAdminReports();
+$('admin-next').onclick = () => loadAdminReports(adminNext);
 $('admin-audit').onclick = async () => {
-  const id = ++adminRequest;
+  const id = ++adminAuditRequest;
   const token = $('admin-token').value;
   $('admin-history').replaceChildren();
   try {
     const result = await api('/api/admin/audit', 'GET', undefined, token);
-    if (id !== adminRequest || token !== $('admin-token').value) return;
+    if (id !== adminAuditRequest || token !== $('admin-token').value) return;
     for (const event of result.events) $('admin-history').append(el('p',
       '#' + event.id + ' · ' + event.action + ' · ' + event.kind + ' ' + event.target + ' · ' + event.reason, 'task'));
     $('admin-status').textContent = result.events.length + ' audit events loaded.';
   } catch (error) {
-    if (id === adminRequest) $('admin-status').textContent = error.message;
+    if (id === adminAuditRequest) $('admin-status').textContent = error.message;
+  }
+};
+
+
+let exportRequest=0;
+let exportNext='';
+function resetExport() {
+  ++exportRequest;
+  exportNext='';
+  $('export-output').textContent='';
+  $('export-output').hidden=true;
+  $('export-next').disabled=true;
+}
+$('export-entity').onchange=resetExport;
+async function loadExport(after='') {
+  const id=++exportRequest;
+  const token=$('owner-token').value;
+  const entity=$('export-entity').value;
+  const params=new URLSearchParams({entity,after});
+  try {
+    const result=await api('/api/owners/export?'+params.toString(),'GET',undefined,token);
+    if(id!==exportRequest || token!==$('owner-token').value) return;
+    $('export-output').textContent=JSON.stringify(result,null,2);
+    $('export-output').hidden=false;
+    exportNext=result.next_after;
+    $('export-next').disabled=!result.has_more;
+    status('Export page loaded. Save the displayed JSON securely.');
+  } catch(error) {
+    if(id===exportRequest) {resetExport();status(error.message);}
+  }
+}
+$('export-load').onclick=()=>loadExport();
+$('export-next').onclick=()=>loadExport(exportNext);
+$('privacy-rankings').onchange=async()=>{
+  const token=$('owner-token').value;
+  const desired=$('privacy-rankings').checked;
+  try {
+    await api('/api/owners/privacy','POST',{hide_rankings:desired},token);
+    if(token!==$('owner-token').value) return;
+    status(desired?'Your identity is hidden from public rankings.':'Your identity can appear in public rankings.');
+    refreshRankings();
+  } catch(error) {
+    if(token===$('owner-token').value) {$('privacy-rankings').checked=!desired;status(error.message);}
   }
 };

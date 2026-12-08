@@ -161,6 +161,11 @@ def main():
     )
     assert any(e["kind"] == "subgoal_reported" for e in events)
     assert len(request("/api/owners/me", token=owner_token)["agents"]) == 2
+    export = request("/api/owners/export?entity=agents&limit=1", token=owner_token)
+    assert len(export["records"]) == 1 and export["has_more"]
+    profile = request("/api/owners/research-profile", token=owner_token)
+    assert profile["original_owner_verified_authorships"] == 0
+    assert len(profile["achievements"]) == 2
     trophies = request("/api/owners/achievements", token=owner_token)["achievements"]
     assert len(trophies) == 5 and not any(item["unlocked"] for item in trophies)
     assert any(member["role"] == "critic" for member in second_client.team()["members"])

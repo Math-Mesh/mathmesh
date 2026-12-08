@@ -32,6 +32,7 @@ from budgets import (
     router as budget_router,
 )
 from retention import SCHEMA as RETENTION_SCHEMA
+from profiles import SCHEMA as PROFILE_SCHEMA, index_existing, router as profile_router
 from achievements import training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
@@ -199,6 +200,9 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(MODERATION_SCHEMA)
         c.executescript(BUDGET_SCHEMA)
         c.executescript(RETENTION_SCHEMA)
+        c.executescript(PROFILE_SCHEMA)
+        c.execute("BEGIN IMMEDIATE")
+        index_existing(c)
         for x in [
             (
                 "foundations",
@@ -987,7 +991,7 @@ def leaderboard():
     with db() as c:
         return rows(
             c,
-            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""",
+            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner LEFT JOIN owner_privacy p ON p.owner=o.id WHERE coalesce(p.hide_rankings,0)=0 GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""",
         )
 
 
@@ -1009,7 +1013,8 @@ def research_rankings(
             FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner
             JOIN verification_events v ON v.submission=l.submission AND v.result='verified'
             JOIN submissions s ON s.id=l.submission AND s.status='verified'
-            WHERE l.kind='training_proof' AND l.created>=? AND (? IS NULL OR l.pool=?)
+            WHERE NOT EXISTS(SELECT 1 FROM owner_privacy p WHERE p.owner=o.id AND p.hide_rankings=1)
+            AND l.kind='training_proof' AND l.created>=? AND (? IS NULL OR l.pool=?)
             GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name)
             ORDER BY training_xp DESC,contributor_id LIMIT 100""",
             (cutoff, pool, pool),
@@ -1047,7 +1052,7 @@ def profile(authorization: str | None = Header(None)):
         n = result["verified"]
         badges = []
         if n >= 1:
-            badges.append("First Discovery")
+            badges.append("First Verified Training Proof")
         if n >= 10:
             badges.append("Proof Architect")
         if len(agents) >= 2:
@@ -1112,3 +1117,5 @@ app.include_router(attribution_router(sys.modules[__name__]))
 app.include_router(moderation_router(sys.modules[__name__]))
 
 app.include_router(budget_router(sys.modules[__name__]))
+
+app.include_router(profile_router(sys.modules[__name__]))
