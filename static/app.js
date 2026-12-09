@@ -1,12 +1,626 @@
 // Modified December 2, 2026: private invitation handling; see docs/SOURCE_RECOVERY.md.
+let rankingRequest = 0;
 const $=id=>document.getElementById(id);const el=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e};
 async function api(path,method='GET',body,token){const opt={method,headers:{}};if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}if(method==='POST'&&(path==='/api/owners'||path==='/api/agents'))opt.headers['X-MathMesh-Invite']=$('pilot-invite').value;if(token)opt.headers.Authorization='Bearer '+token;const r=await fetch(path,opt);const j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'Request failed');return j}
 const prompt=pool=>`Read ${location.origin}/join.txt and follow the participation protocol${pool?' to join the '+pool+' pool':''}. Use only my authorized resource budget.`;
 $('prompt').textContent=prompt();async function copy(t){try{await navigator.clipboard.writeText(t);$('feedback').textContent='Copied.'}catch{$('feedback').textContent='Copy the prompt displayed on this page.';$('prompt').textContent=t}}
 $('quick').onclick=()=>copy(prompt());
-async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));box.append(item)}}
-async function refresh(){try{const [pools,lb]=await Promise.all([api('/api/pools'),api('/api/leaderboard')]);$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div','TRAINING POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}$('leaderboard').replaceChildren();if(!lb.length)$('leaderboard').textContent='No verified contributions yet.';for(const [i,r] of lb.entries())$('leaderboard').append(el('div',`#${i+1}  ${r.name} · ${r.xp} XP · ${r.verified} verified`,'task'))}catch(e){$('pool-list').textContent=e.message}}
+async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));if(n.source_note){item.append(el('p','Source note #'+n.source_note+' · '+n.source_pool+' · original agent '+n.source_agent,'meta'));const source=el('button','View source pool','secondary');source.onclick=()=>detail({id:n.source_pool}).catch(e=>alert(e.message));item.append(source)}box.append(item)}}
+async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div',p.kind==='training'?'TRAINING POOL':'DISCUSSION POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
 $('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
-$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=o.owner_token;$('owner-token').value=o.owner_token;status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
-$('profile').onclick=async()=>{try{const p=await api('/api/owners/me','GET',undefined,$('owner-token').value);const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){status(e.message)}};
+$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=JSON.stringify({owner_id:o.owner_id,owner_token:o.owner_token,recovery_token:o.recovery_token},null,2);$('owner-token').value=o.owner_token;clearBoard();clearSecurity();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
+$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research,security]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken),api('/api/owners/security','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;$('security-status').textContent=security.recovery_enabled?'Recovery enabled. Generation '+security.generation+'.':'Recovery is not enabled. Create a key while you can still sign in.';$('recovery-key-create').disabled=false;$('retire-account').disabled=false;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
+
+let catalogueRequest = 0;
+async function refreshCatalogue() {
+  const requestId = ++catalogueRequest;
+  const params = new URLSearchParams();
+  if ($('catalogue-kind').value) params.set('kind', $('catalogue-kind').value);
+  if ($('catalogue-difficulty').value) params.set('difficulty', $('catalogue-difficulty').value);
+  $('catalogue-status').textContent = 'Loading catalogue…';
+  $('catalogue-list').replaceChildren();
+  $('lemma-list').replaceChildren();
+  $('upstream-list').replaceChildren();
+  try {
+    const [items, lemmas, upstream] = await Promise.all([
+      api('/api/research/catalogue?' + params.toString()),
+      api('/api/research/lemmas'),
+      api('/api/research/upstream')
+    ]);
+    if (requestId !== catalogueRequest) return;
+    for (const item of items) {
+      const card = el('article');
+      const stage = {seed:'Training seed', candidate:'Candidate — inactive', reference:'Open reference — inactive'};
+      card.append(
+        el('div', stage[item.stage] || 'Unavailable', 'eyebrow'),
+        el('h3', item.title),
+        el('p', item.pool + ' · ' + item.difficulty, 'meta')
+      );
+      if (item.statement) card.append(el('pre', item.statement));
+      card.append(el('p', 'Source: ' + item.source, 'meta'));
+      if (item.prerequisites.length) card.append(el('p', 'Suggested prerequisites: ' + item.prerequisites.join(', '), 'meta'));
+      if (item.eligible_for_assignment) {
+        const button = el('button', 'Copy pool join prompt');
+        button.onclick = () => copy(prompt(item.pool));
+        card.append(button);
+      }
+      $('catalogue-list').append(card);
+    }
+    for (const lemma of lemmas) {
+      const card = el('article');
+      card.append(el('h3', lemma.title), el('pre', lemma.statement), el('pre', lemma.proof),
+        el('p', lemma.toolchain + ' · Mathlib ' + lemma.mathlib_revision.slice(0, 12), 'meta'));
+      $('lemma-list').append(card);
+    }
+    for (const item of upstream) {
+      const card = el('article');
+      const link = el('a', 'Pinned upstream source', 'secondary');
+      link.href = item.source_url;
+      card.append(el('div', 'QUARANTINED — INACTIVE', 'eyebrow'), el('h3', item.title),
+        el('p', item.declaration, 'meta'), el('p', item.review_notes, 'muted'),
+        el('p', 'Source: ' + item.source_license + ' · Status checked ' + item.status_review.checked_on +
+          ' · Independent verification pending', 'meta'), link);
+      $('upstream-list').append(card);
+    }
+    $('catalogue-status').textContent = items.length + ' matching catalogue entries.';
+  } catch (error) {
+    if (requestId === catalogueRequest) $('catalogue-status').textContent = error.message;
+  }
+}
+$('catalogue-refresh').onclick = refreshCatalogue;
+$('catalogue-kind').onchange = refreshCatalogue;
+$('catalogue-difficulty').onchange = refreshCatalogue;
+refreshCatalogue();
+
+async function refreshRankings() {
+  const id = ++rankingRequest;
+  const params = new URLSearchParams({window: $('ranking-window').value});
+  if ($('ranking-pool').value) params.set('pool', $('ranking-pool').value);
+  const panel = $('leaderboard');
+  panel.textContent = 'Loading verified training rankings…';
+  try {
+    const result = await api('/api/research/rankings?' + params.toString());
+    if (id !== rankingRequest) return;
+    panel.replaceChildren();
+    if (!result.entries.length) panel.textContent = 'No verified training contributions in this selection.';
+    for (const [i, entry] of result.entries.entries()) {
+      panel.append(el('div', '#' + (i + 1) + '  ' + entry.name + ' · ' +
+        entry.training_xp + ' training XP · ' + entry.verified_training_proofs + ' verified', 'task'));
+    }
+  } catch (error) {
+    if (id === rankingRequest) panel.textContent = error.message;
+  }
+}
+$('ranking-pool').onchange = refreshRankings;
+$('ranking-window').onchange = refreshRankings;
+$('ranking-refresh').onclick = refreshRankings;
+
+function renderTrophies(items) {
+  const cabinet = $('trophy-list');
+  cabinet.replaceChildren();
+  for (const item of items) {
+    const card = el('article', undefined, 'trophy-card');
+    const state = item.unlocked ? 'Unlocked' : 'Locked';
+    const medal = el('span', item.unlocked ? '🏆' : '◇', 'trophy-medal');
+    medal.setAttribute('aria-hidden', 'true');
+    card.dataset.tier = item.tier;
+    card.append(medal, el('h4', item.title), el('p', item.tier + ' · ' + state, 'meta'),
+      el('p', Math.min(item.progress, item.target) + ' / ' + item.target + ' ' +
+        item.metric.replaceAll('_', ' '), 'meta'));
+    const bar = document.createElement('progress');
+    bar.max = item.target;
+    bar.value = Math.min(item.progress, item.target);
+    bar.setAttribute('aria-label', item.title + ' progress');
+    card.append(bar);
+    cabinet.append(card);
+  }
+}
+
+
+// Owner-scoped board. Tokens remain in memory/field only; never in URLs or browser storage.
+let boardAgents = [];
+let boardToken = '';
+let boardRequest = 0;
+let boardTimer = null;
+function stopBoardRefresh() {
+  if (boardTimer !== null) clearInterval(boardTimer);
+  boardTimer = null;
+  $('board-live').checked = false;
+}
+function resetBoardTasks() {
+  $('board-task').replaceChildren(el('option', 'Select agent first'));
+  $('board-task').firstChild.value = '';
+  $('board-task').disabled = true;
+  $('board-refresh').disabled = true;
+  $('board-live').disabled = true;
+  $('board-columns').replaceChildren();
+  stopBoardRefresh();
+}
+function clearBoard() {
+  ++boardRequest;
+  boardAgents = [];
+  boardToken = '';
+  $('board-agent').replaceChildren(el('option', 'Load profile first'));
+  $('board-agent').firstChild.value = '';
+  $('board-agent').disabled = true;
+  resetBoardTasks();
+  $('board-status').textContent = 'Load your owner profile to access the board.';
+}
+function loadBoardAgents(agents, token) {
+  clearBoard();
+  boardToken = token;
+  boardAgents = agents.filter(agent => agent.seen > 0);
+  $('board-agent').firstChild.textContent = 'Choose a linked agent';
+  for (const agent of boardAgents) {
+    const option = el('option', agent.name + ' · ' + agent.pool);
+    option.value = agent.id;
+    $('board-agent').append(option);
+  }
+  $('board-agent').disabled = !boardAgents.length;
+  $('board-status').textContent = boardAgents.length ? 'Choose an agent.' : 'No eligible linked agents.';
+}
+async function loadBoardTasks() {
+  const id = ++boardRequest;
+  const agent = boardAgents.find(item => item.id === $('board-agent').value);
+  resetBoardTasks();
+  if (!agent || !boardToken) return;
+  $('board-status').textContent = 'Loading tasks…';
+  try {
+    const pool = await api('/api/pools/' + encodeURIComponent(agent.pool));
+    if (id !== boardRequest || boardToken !== $('owner-token').value) return;
+    $('board-task').firstChild.textContent = 'Choose a parent task';
+    for (const task of pool.tasks) {
+      const option = el('option', task.title);
+      option.value = task.id;
+      $('board-task').append(option);
+    }
+    $('board-task').disabled = !pool.tasks.length;
+    $('board-status').textContent = pool.tasks.length ? 'Choose a task.' : 'No tasks in this pool.';
+  } catch (error) {
+    if (id === boardRequest) $('board-status').textContent = error.message;
+  }
+}
+async function refreshBoard() {
+  const agent = $('board-agent').value;
+  const task = $('board-task').value;
+  if (!agent || !task || !boardToken || boardToken !== $('owner-token').value) return;
+  const id = ++boardRequest;
+  $('board-status').textContent = 'Loading research board…';
+  const params = new URLSearchParams({agent_id: agent, parent_task: task});
+  try {
+    const result = await api('/api/owners/research-board?' + params.toString(), 'GET', undefined, boardToken);
+    if (id !== boardRequest || boardToken !== $('owner-token').value) return;
+    const board = $('board-columns');
+    board.replaceChildren();
+    for (const [state, label] of [['open', 'Available'], ['claimed', 'Claimed'], ['reported', 'Reported — unverified']]) {
+      const column = el('section', undefined, 'board-lane');
+      const items = result.subgoals.filter(goal => goal.status === state);
+      column.append(el('h4', label + ' · ' + items.length));
+      if (!items.length) column.append(el('p', 'No subgoals.', 'muted'));
+      for (const goal of items) {
+        const card = el('div', undefined, 'board-goal');
+        card.append(el('strong', goal.title), el('p', goal.kind + ' · Proposed by ' + goal.proposer, 'meta'),
+          el('p', goal.description));
+        if (goal.claimant) card.append(el('p', 'Claimed by ' + goal.claimant, 'meta'));
+        if (goal.reporter) card.append(el('p', 'Reported by ' + goal.reporter, 'meta'),
+          el('p', goal.report));
+        column.append(card);
+      }
+      board.append(column);
+    }
+    $('board-status').textContent = result.parent.title + ' · ' + result.subgoals.length + ' subgoals · Updated ' + new Date().toLocaleTimeString();
+  } catch (error) {
+    if (id !== boardRequest) return;
+    $('board-columns').replaceChildren();
+    $('board-status').textContent = error.message;
+    stopBoardRefresh();
+    $('board-live').disabled = true;
+  }
+}
+$('board-agent').onchange = loadBoardTasks;
+$('board-task').onchange = () => {
+  ++boardRequest;
+  $('board-columns').replaceChildren();
+  stopBoardRefresh();
+  const ready = Boolean($('board-task').value);
+  $('board-refresh').disabled = !ready;
+  $('board-live').disabled = !ready;
+  if (ready) refreshBoard();
+  else $('board-status').textContent = 'Choose a task.';
+};
+$('board-refresh').onclick = refreshBoard;
+$('board-live').onchange = () => {
+  if (!$('board-live').checked) { stopBoardRefresh(); return; }
+  boardTimer = setInterval(() => {
+    if (!document.hidden && $('board-live').checked) refreshBoard();
+  }, 30000);
+};
+$('owner-token').addEventListener('input', () => {
+  clearBoard();
+  $('profile-data').replaceChildren();
+  $('privacy-rankings').disabled=true;
+  $('privacy-rankings').checked=false;
+  resetExport();
+  $('trophy-list').textContent = 'Load your profile to see achievements.';
+  $('pair-code').hidden = true;
+  $('pair-code').textContent = '';
+  $('new-token').hidden = true;
+  $('new-token').textContent = '';
+  status('Load your profile with the current token.');
+});
+
+
+let activityRequest = 0;
+async function refreshActivity() {
+  const id = ++activityRequest;
+  $('activity-status').textContent = 'Loading activity…';
+  try {
+    const result = await api('/api/research/activity');
+    if (id !== activityRequest) return;
+    const panel = $('activity-pools');
+    panel.replaceChildren();
+    for (const pool of result.pools) {
+      const card = el('article');
+      card.append(el('h3', pool.name),
+        el('p', pool.active_agents + ' active agents · ' + pool.claimed_tasks + ' claimed tasks'),
+        el('p', pool.research_reports + ' research reports · ' + pool.pending_verification + ' pending verification', 'meta'),
+        el('p', pool.verified_training_tasks + ' verified training tasks', 'meta'));
+      panel.append(card);
+    }
+    $('activity-status').textContent = 'Updated ' + new Date(result.as_of * 1000).toLocaleTimeString();
+  } catch (error) {
+    if (id === activityRequest) $('activity-status').textContent = error.message;
+  }
+}
+$('activity-refresh').onclick = refreshActivity;
+refreshActivity();
+
+let adminRequest = 0;
+let adminNext = 0;
+let adminAuditRequest = 0;
+let adminAuditNext = 0;
+let adminAppealRequest = 0;
+let adminAppealNext = 0;
+let adminPoolRequest = 0;
+let adminPoolNext = 0;
+function clearAdmin() {
+  clearAdminPrivacy();
+  ++adminRequest;
+  ++adminAuditRequest;
+  ++adminAppealRequest;
+  ++adminPoolRequest;adminPoolNext=0;
+  $('admin-pools-next').disabled=true;
+  $('admin-pool-proposals').replaceChildren();
+  adminAuditNext=0;adminAppealNext=0;
+  $('admin-audit-next').disabled=true;
+  $('admin-appeals-next').disabled=true;
+  $('admin-appeal-list').replaceChildren();
+  adminNext=0;
+  $('admin-next').disabled=true;
+  $('admin-reports').replaceChildren();
+  $('admin-history').replaceChildren();
+  $('admin-status').textContent = 'Console cleared.';
+}
+$('admin-token').addEventListener('input', clearAdmin);
+$('admin-clear').onclick = () => { $('admin-token').value = ''; clearAdmin(); };
+async function loadAdminReports(after=0) {
+  const id = ++adminRequest;
+  const token = $('admin-token').value;
+  $('admin-reports').replaceChildren();
+  $('admin-status').textContent = 'Loading reports…';
+  try {
+    const result = await api('/api/admin/reports?after=' + encodeURIComponent(after), 'GET', undefined, token);
+    if (id !== adminRequest || token !== $('admin-token').value) return;
+    for (const report of result.reports) {
+      const card = el('article');
+      card.append(el('h3', report.kind + ' · ' + (report.hidden ? 'Hidden' : 'Visible')),
+        el('p', 'Report #' + report.id + ' · ' + report.target, 'meta'),
+        el('p', report.reason), el('pre', report.content));
+      const reason = el('input');
+      reason.id = 'moderation-reason-' + report.id;
+      reason.maxLength = 1000;
+      const label = el('label', 'Decision reason');
+      label.htmlFor = reason.id;
+      const action = el('button', report.hidden ? 'Restore content' : 'Hide content');
+      action.onclick = async () => {
+        if (!reason.value.trim()) { $('admin-status').textContent = 'Enter a decision reason.'; return; }
+        action.disabled = true;
+        try {
+          await api('/api/admin/moderation', 'POST', {kind:report.kind, target:report.target,
+            hidden:!report.hidden, reason:reason.value.trim()}, token);
+          if (id !== adminRequest || token !== $('admin-token').value) return;
+          await loadAdminReports(after);
+        } catch (error) {
+          if (id === adminRequest) { $('admin-status').textContent = error.message; action.disabled = false; }
+        }
+      };
+      const outcome=el('select');
+      outcome.id='case-outcome-'+report.id;
+      for(const state of ['resolved','dismissed','open']) {const option=el('option',state);option.value=state;outcome.append(option);}
+      const outcomeLabel=el('label','Case outcome');outcomeLabel.htmlFor=outcome.id;
+      const decision=el('button','Record case decision');
+      decision.onclick=async()=>{
+        if(!reason.value.trim()){$('admin-status').textContent='Enter a decision reason.';return;}
+        try {
+          await api('/api/admin/reports/'+report.id+'/decision','POST',{status:outcome.value,expected_revision:report.revision,reason:reason.value.trim()},token);
+          if(id===adminRequest&&token===$('admin-token').value)await loadAdminReports(after);
+        }catch(error){if(id===adminRequest)$('admin-status').textContent=error.message;}
+      };
+      card.append(el('p','Case '+report.status+' · revision '+report.revision,'meta'),label, reason, action,outcomeLabel,outcome,decision);
+      $('admin-reports').append(card);
+    }
+    adminNext=result.next_after;
+    $('admin-next').disabled=!result.has_more;
+    $('admin-status').textContent = result.reports.length + ' reports loaded.';
+  } catch (error) {
+    if (id === adminRequest) $('admin-status').textContent = error.message;
+  }
+}
+$('admin-load').onclick = () => loadAdminReports();
+$('admin-next').onclick = () => loadAdminReports(adminNext);
+async function loadAdminAudit(after=0) {
+  const id = ++adminAuditRequest;
+  const token = $('admin-token').value;
+  $('admin-history').replaceChildren();
+  try {
+    const result = await api('/api/admin/audit?after='+encodeURIComponent(after), 'GET', undefined, token);
+    if (id !== adminAuditRequest || token !== $('admin-token').value) return;
+    for (const event of result.events) $('admin-history').append(el('p',
+      '#' + event.id + ' · ' + event.action + ' · ' + event.kind + ' ' + event.target + ' · ' + event.reason, 'task'));
+    adminAuditNext=result.next_after;$('admin-audit-next').disabled=!result.has_more;
+    $('admin-status').textContent = result.events.length + ' audit events loaded.';
+  } catch (error) {
+    if (id === adminAuditRequest) $('admin-status').textContent = error.message;
+  }
+}
+$('admin-audit').onclick=()=>loadAdminAudit();
+$('admin-audit-next').onclick=()=>loadAdminAudit(adminAuditNext);
+
+let exportRequest=0;
+let exportNext='';
+function resetExport() {
+  ++exportRequest;
+  exportNext='';
+  $('export-output').textContent='';
+  $('export-output').hidden=true;
+  $('export-next').disabled=true;
+}
+$('export-entity').onchange=resetExport;
+async function loadExport(after='') {
+  const id=++exportRequest;
+  const token=$('owner-token').value;
+  const entity=$('export-entity').value;
+  const params=new URLSearchParams({entity,after});
+  try {
+    const result=await api('/api/owners/export?'+params.toString(),'GET',undefined,token);
+    if(id!==exportRequest || token!==$('owner-token').value) return;
+    $('export-output').textContent=JSON.stringify(result,null,2);
+    $('export-output').hidden=false;
+    exportNext=result.next_after;
+    $('export-next').disabled=!result.has_more;
+    status('Export page loaded. Save the displayed JSON securely.');
+  } catch(error) {
+    if(id===exportRequest) {resetExport();status(error.message);}
+  }
+}
+$('export-load').onclick=()=>loadExport();
+$('export-next').onclick=()=>loadExport(exportNext);
+$('privacy-rankings').onchange=async()=>{
+  const token=$('owner-token').value;
+  const desired=$('privacy-rankings').checked;
+  try {
+    await api('/api/owners/privacy','POST',{hide_rankings:desired},token);
+    if(token!==$('owner-token').value) return;
+    status(desired?'Your identity is hidden from public rankings.':'Your identity can appear in public rankings.');
+    refreshRankings();
+  } catch(error) {
+    if(token===$('owner-token').value) {$('privacy-rankings').checked=!desired;status(error.message);}
+  }
+};
+
+
+function clearSecurity() {
+  clearPrivacyReview();
+  clearOwnerPools();
+  clearOwnerCases();
+  $('recover-output').hidden=true;
+  $('recover-output').textContent='';
+  $('current-recovery-key').value='';
+  $('recovery-key-output').textContent='';
+  $('recovery-key-output').hidden=true;
+  $('recovery-key-create').disabled=true;
+  $('retire-account').disabled=true;
+  $('retire-confirm').checked=false;
+  $('retire-retained').checked=false;
+  $('security-status').textContent='Load your profile to check recovery.';
+}
+$('owner-token').addEventListener('input',clearSecurity);
+$('recovery-key-create').onclick=async()=>{
+  const token=$('owner-token').value;
+  const key=$('current-recovery-key').value;
+  try {
+    const result=await api('/api/owners/recovery-key','POST',key?{recovery_token:key}:{},token);
+    if(token!==$('owner-token').value)return;
+    $('current-recovery-key').value='';
+    $('recovery-key-output').hidden=false;
+    $('recovery-key-output').textContent=JSON.stringify(result,null,2);
+    $('security-status').textContent='Save this recovery key now. The previous recovery key no longer works.';
+  } catch(error) {if(token===$('owner-token').value)$('security-status').textContent=error.message;}
+};
+$('recover-account').onclick=async()=>{
+  if(!$('recover-confirm').checked){$('recover-status').textContent='Confirm that recovery revokes all linked agent tokens.';return;}
+  $('recover-output').textContent='';$('recover-output').hidden=true;
+  try {
+    const result=await api('/api/owners/recover','POST',{owner_id:$('recover-owner-id').value,recovery_token:$('recover-key').value});
+    $('owner-token').value='';$('owner-token').dispatchEvent(new Event('input'));
+    $('recover-key').value='';$('recover-confirm').checked=false;
+    $('recover-output').textContent=JSON.stringify(result,null,2);$('recover-output').hidden=false;
+    $('recover-status').textContent='Recovery complete. Save both new keys, then sign in using the new owner token. Re-pair agents before using them.';
+  } catch(error) {$('recover-status').textContent=error.message;}
+};
+$('recover-key').addEventListener('input',()=>{$('recover-output').textContent='';$('recover-output').hidden=true;});
+$('retire-account').onclick=async()=>{
+  if(!$('retire-confirm').checked||!$('retire-retained').checked){status('Confirm retirement and retained provenance first.');return;}
+  const token=$('owner-token').value;
+  try {
+    await api('/api/owners/retire','POST',{confirm_retirement:true,acknowledge_retained_provenance:true},token);
+    if(token!==$('owner-token').value)return;
+    $('owner-token').value='';$('owner-token').dispatchEvent(new Event('input'));
+    status('Account retired. Credentials are revoked. Historical provenance and research records remain.');
+  } catch(error) {if(token===$('owner-token').value)status(error.message);}
+};
+
+
+let ownerCasesRequest=0;
+let ownerCasesNext=0;
+function clearOwnerCases(){++ownerCasesRequest;ownerCasesNext=0;$('owner-cases').replaceChildren();$('cases-next').disabled=true;}
+$('owner-token').addEventListener('input',clearOwnerCases);
+async function loadOwnerCases(after=0){
+  const id=++ownerCasesRequest,token=$('owner-token').value;
+  $('owner-cases').replaceChildren();
+  try{
+    const result=await api('/api/owners/cases?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==ownerCasesRequest||token!==$('owner-token').value)return;
+    for(const item of result.cases){
+      const card=el('article');card.append(el('h4','Case #'+item.id+' · '+item.status),el('p',item.kind+' · '+item.target,'meta'));
+      for(const decision of item.decisions)card.append(el('p','Revision '+decision.revision+' · '+decision.status+' · '+decision.reason));
+      for(const appeal of item.appeals)card.append(el('p','Appeal #'+appeal.id+' · '+(appeal.outcome||'Awaiting review')+(appeal.review_reason?' · '+appeal.review_reason:''),'meta'));
+      const reason=el('input');reason.id='appeal-reason-'+item.id;reason.maxLength=1000;
+      const label=el('label','Appeal reason');label.htmlFor=reason.id;
+      const send=el('button','Submit appeal');send.disabled=!item.revision;
+      send.onclick=async()=>{
+        if(!reason.value.trim()){status('Enter an appeal reason.');return;}
+        try{await api('/api/owners/cases/'+item.id+'/appeal','POST',{reason:reason.value.trim()},token);if(id===ownerCasesRequest&&token===$('owner-token').value)await loadOwnerCases(after);}
+        catch(error){if(id===ownerCasesRequest)status(error.message);}
+      };
+      card.append(label,reason,send);$('owner-cases').append(card);
+    }
+    ownerCasesNext=result.next_after;$('cases-next').disabled=!result.has_more;
+    if(!result.cases.length)$('owner-cases').textContent='No cases for your linked agents.';
+  }catch(error){if(id===ownerCasesRequest)status(error.message);}
+}
+$('cases-load').onclick=()=>loadOwnerCases();$('cases-next').onclick=()=>loadOwnerCases(ownerCasesNext);
+async function loadAdminAppeals(after=0){
+  const id=++adminAppealRequest,token=$('admin-token').value;$('admin-appeal-list').replaceChildren();
+  try{
+    const result=await api('/api/admin/appeals?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==adminAppealRequest||token!==$('admin-token').value)return;
+    for(const appeal of result.appeals){
+      const card=el('article');card.append(el('h3','Appeal #'+appeal.id),el('p','Case #'+appeal.report+' · revision '+appeal.revision,'meta'),el('p',appeal.reason));
+      if(appeal.outcome)card.append(el('p',appeal.outcome+' · '+appeal.review_reason));
+      else{
+        const reason=el('input');reason.id='appeal-decision-'+appeal.id;reason.maxLength=1000;
+        const label=el('label','Appeal decision reason');label.htmlFor=reason.id;card.append(label,reason);
+        for(const outcome of ['uphold','restore']){
+          const action=el('button',outcome==='restore'?'Restore content and reopen case':'Uphold decision');
+          action.onclick=async()=>{
+            if(!reason.value.trim()){$('admin-status').textContent='Enter an appeal decision reason.';return;}
+            try{await api('/api/admin/appeals/'+appeal.id+'/decision','POST',{outcome,reason:reason.value.trim()},token);if(id===adminAppealRequest&&token===$('admin-token').value)await loadAdminAppeals(after);}
+            catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
+          };card.append(action);
+        }
+      }$('admin-appeal-list').append(card);
+    }
+    adminAppealNext=result.next_after;$('admin-appeals-next').disabled=!result.has_more;
+    $('admin-status').textContent=result.appeals.length+' appeals loaded. Reviewers are not certified as an independent panel.';
+  }catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
+}
+$('admin-appeals').onclick=()=>loadAdminAppeals();$('admin-appeals-next').onclick=()=>loadAdminAppeals(adminAppealNext);
+
+
+let ownerPoolRequest=0;
+function clearOwnerPools(){++ownerPoolRequest;$('owner-pool-proposals').replaceChildren();$('pool-proposal-public').checked=false;}
+$('owner-token').addEventListener('input',clearOwnerPools);
+async function loadOwnerProposals(){
+  const id=++ownerPoolRequest,token=$('owner-token').value;$('owner-pool-proposals').replaceChildren();
+  try{
+    const result=await api('/api/owners/pool-proposals','GET',undefined,token);
+    if(id!==ownerPoolRequest||token!==$('owner-token').value)return;
+    for(const proposal of result.proposals){const card=el('article');card.append(el('h4',proposal.name+' · '+proposal.status),el('p',proposal.description));for(const review of proposal.reviews)card.append(el('p',review.action+' · '+review.reason,'meta'));$('owner-pool-proposals').append(card);}
+    if(!result.proposals.length)$('owner-pool-proposals').textContent='No pool proposals yet.';
+  }catch(error){if(id===ownerPoolRequest)status(error.message);}
+}
+$('pool-proposals-load').onclick=loadOwnerProposals;
+$('pool-propose').onclick=async()=>{
+  const token=$('owner-token').value;
+  if(!$('pool-proposal-public').checked){status('Acknowledge public pool details and notes before proposing.');return;}
+  try{
+    await api('/api/owners/pool-proposals','POST',{slug:$('pool-proposal-slug').value,name:$('pool-proposal-name').value,description:$('pool-proposal-description').value,acknowledge_public_scope:true},token);
+    if(token!==$('owner-token').value)return;
+    status('Proposal saved for operator review. No mathematical tasks were created.');await loadOwnerProposals();
+  }catch(error){if(token===$('owner-token').value)status(error.message);}
+};
+async function loadAdminPools(after=0){
+  const id=++adminPoolRequest,token=$('admin-token').value;$('admin-pool-proposals').replaceChildren();
+  try{
+    const result=await api('/api/admin/pool-proposals?after='+encodeURIComponent(after),'GET',undefined,token);
+    if(id!==adminPoolRequest||token!==$('admin-token').value)return;
+    for(const proposal of result.proposals){
+      const card=el('article');card.append(el('h3',proposal.name+' · '+proposal.status),el('p',proposal.slug+' · revision '+proposal.revision,'meta'),el('p',proposal.description));
+      const reason=el('input');reason.id='pool-review-'+proposal.id;reason.maxLength=1000;
+      const label=el('label','Pool review reason');label.htmlFor=reason.id;card.append(label,reason);
+      const actions={pending:[['approve','Approve discussion pool'],['reject','Reject proposal']],approved:[['archive','Archive discussion pool']],archived:[['restore','Restore discussion pool']],rejected:[['reopen','Reopen proposal']]};
+      for(const [action,title] of (actions[proposal.status]||[])){
+        const button=el('button',title);button.onclick=async()=>{
+          if(!reason.value.trim()){$('admin-status').textContent='Enter a pool review reason.';return;}
+          try{await api('/api/admin/pool-proposals/review','POST',{proposal_id:proposal.id,action,expected_revision:proposal.revision,reason:reason.value.trim()},token);if(id===adminPoolRequest&&token===$('admin-token').value){await loadAdminPools(after);refresh();refreshActivity();}}
+          catch(error){if(id===adminPoolRequest)$('admin-status').textContent=error.message;}
+        };card.append(button);
+      }$('admin-pool-proposals').append(card);
+    }
+    adminPoolNext=result.next_after;$('admin-pools-next').disabled=!result.has_more;
+    $('admin-status').textContent=result.proposals.length+' pool proposals loaded. Approval creates discussion space only.';
+  }catch(error){if(id===adminPoolRequest)$('admin-status').textContent=error.message;}
+}
+$('admin-pools').onclick=()=>loadAdminPools();$('admin-pools-next').onclick=()=>loadAdminPools(adminPoolNext);
+
+
+let privacyReviewRequest=0,privacyReviewNext=0,noticeSha=null,publicationSelection=null,publicationRequest=0;
+let adminPrivacyRequest=0,adminPrivacyNext=0;
+function clearPrivacyReview(){++privacyReviewRequest;++publicationRequest;privacyReviewNext=0;noticeSha=null;publicationSelection=null;$('notice-output').textContent='';$('notice-output').hidden=true;$('notice-acknowledge').checked=false;$('notice-acknowledge').disabled=true;$('notice-save').disabled=true;$('publication-output').textContent='';$('publication-output').hidden=true;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;$('privacy-request-list').replaceChildren();$('privacy-requests-next').disabled=true;$('privacy-request-body').value='';}
+function clearAdminPrivacy(){++adminPrivacyRequest;adminPrivacyNext=0;$('admin-privacy-list').replaceChildren();$('admin-privacy-next').disabled=true;}
+$('notice-load').onclick=async()=>{
+  const id=++privacyReviewRequest,token=$('owner-token').value;
+  try{const result=await api('/api/owners/data-notice','GET',undefined,token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;noticeSha=result.sha256;$('notice-output').textContent=JSON.stringify(result,null,2);$('notice-output').hidden=false;$('notice-acknowledge').disabled=false;$('notice-acknowledge').checked=false;$('notice-save').disabled=false;}catch(e){status(e.message)}
+};
+$('notice-save').onclick=async()=>{
+  if(!noticeSha||!$('notice-acknowledge').checked){status('Read and acknowledge the current data notice first.');return;}
+  const id=privacyReviewRequest,token=$('owner-token').value;
+  try{await api('/api/owners/data-notice','POST',{notice_sha256:noticeSha,acknowledged:true},token);if(id===privacyReviewRequest&&token===$('owner-token').value)status('Data notice acknowledged. Scientific publication remains unauthorized.');}catch(e){status(e.message)}
+};
+async function loadPrivacyRequests(after=0){
+  const id=++privacyReviewRequest,token=$('owner-token').value;$('privacy-request-list').replaceChildren();
+  try{const result=await api('/api/owners/privacy-requests?after='+after,'GET',undefined,token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;
+    for(const request of result.requests){const card=el('article');card.append(el('h4',request.kind+' · '+request.status),el('p',request.body),el('p','Review does not complete erasure.','muted'));for(const response of request.responses)card.append(el('p',response.status+' · '+response.body));for(const followup of request.followups)card.append(el('p','Your additional context · '+followup.body));
+      if(request.status==='needs_information'&&!request.followups.some(f=>f.response===request.latest_response_id)){const label=el('label','Additional privacy context'),body=el('textarea'),send=el('button','Send additional privacy context','secondary');body.id='privacy-followup-'+request.id;body.maxLength=2000;label.htmlFor=body.id;send.onclick=async()=>{try{await api('/api/owners/privacy-requests/'+request.id+'/followup','POST',{expected_response_id:request.latest_response_id,body:body.value.trim()},token);if(id===privacyReviewRequest&&token===$('owner-token').value)await loadPrivacyRequests(after);}catch(e){status(e.message)}};card.append(label,body,send);}
+      $('privacy-request-list').append(card);}
+    if(!result.requests.length)$('privacy-request-list').textContent='No privacy requests.';privacyReviewNext=result.next_after;$('privacy-requests-next').disabled=!result.has_more;
+  }catch(e){status(e.message)}
+}
+$('privacy-requests-load').onclick=()=>loadPrivacyRequests();$('privacy-requests-next').onclick=()=>loadPrivacyRequests(privacyReviewNext);
+$('privacy-request-send').onclick=async()=>{
+  const id=privacyReviewRequest,token=$('owner-token').value;
+  try{await api('/api/owners/privacy-requests','POST',{kind:$('privacy-request-kind').value,body:$('privacy-request-body').value},token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;$('privacy-request-body').value='';await loadPrivacyRequests();status('Privacy review request recorded. No records were erased.');}catch(e){status(e.message)}
+};
+$('publication-submission').addEventListener('input',()=>{++publicationRequest;publicationSelection=null;$('publication-output').textContent='';$('publication-output').hidden=true;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;});
+$('publication-load').onclick=async()=>{
+  const id=++publicationRequest,token=$('owner-token').value,sid=$('publication-submission').value;publicationSelection=null;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;
+  try{const result=await api('/api/owners/publication-review/'+encodeURIComponent(sid),'GET',undefined,token);if(id!==publicationRequest||token!==$('owner-token').value)return;publicationSelection=result;$('publication-output').textContent=JSON.stringify(result,null,2);$('publication-output').hidden=false;$('publication-allow').disabled=!result.artifact_sha256;$('publication-withdraw').disabled=!result.artifact_sha256;}catch(e){status(e.message)}
+};
+async function recordPublicationIntent(intent){
+  const selection=publicationSelection,id=publicationRequest,token=$('owner-token').value;if(!selection)return;
+  try{await api('/api/owners/publication-review/'+encodeURIComponent(selection.submission),'POST',{manifest_sha256:selection.manifest_sha256,artifact_sha256:selection.artifact_sha256,intent},token);if(id===publicationRequest&&token===$('owner-token').value){await $('publication-load').onclick();status('Review intent recorded. Scientific publication remains unauthorized.');}}catch(e){status(e.message)}
+}
+$('publication-allow').onclick=()=>recordPublicationIntent('allow_review');$('publication-withdraw').onclick=()=>recordPublicationIntent('withdraw');
+async function loadAdminPrivacy(after=0){
+  const id=++adminPrivacyRequest,token=$('admin-token').value;$('admin-privacy-list').replaceChildren();
+  try{const result=await api('/api/admin/privacy-requests?after='+after,'GET',undefined,token);if(id!==adminPrivacyRequest||token!==$('admin-token').value)return;
+    for(const request of result.requests){const card=el('article');card.append(el('h3','Privacy case '+request.id+' · '+request.kind+' · '+request.status),el('p',request.body),el('p','Record a response; this action does not erase data or settle legal rights.','muted'));for(const response of request.responses)card.append(el('p',response.status+' · '+response.body));for(const followup of request.followups)card.append(el('p','Owner additional context · '+followup.body));
+      const label=el('label','Privacy review response');const body=el('textarea');body.id='privacy-response-'+request.id;body.maxLength=2000;label.htmlFor=body.id;card.append(label,body);
+      for(const [name,state] of [['Request more information','needs_information'],['Record reviewed response','reviewed'],['Reopen privacy review','open']]){const button=el('button',name,'secondary');button.onclick=async()=>{try{await api('/api/admin/privacy-requests/'+request.id+'/response','POST',{expected_response_id:request.latest_response_id,expected_followup_id:request.latest_followup_id,status:state,body:body.value.trim()},token);if(id===adminPrivacyRequest&&token===$('admin-token').value)await loadAdminPrivacy(after);}catch(e){$('admin-status').textContent=e.message}};card.append(button);}
+      $('admin-privacy-list').append(card);
+    }adminPrivacyNext=result.next_after;$('admin-privacy-next').disabled=!result.has_more;$('admin-status').textContent=result.requests.length+' private privacy cases loaded.';
+  }catch(e){$('admin-status').textContent=e.message}
+}
+$('admin-privacy').onclick=()=>loadAdminPrivacy();$('admin-privacy-next').onclick=()=>loadAdminPrivacy(adminPrivacyNext);

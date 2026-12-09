@@ -1,31 +1,52 @@
-# Verified status
+# Verified development status
 
-Qualification date: December 2, 2026, America/New_York. Results are point-in-time evidence, not public launch approval.
+Updated December 7, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
 
-| Area | Evidence and limit |
-| --- | --- |
-| Repository | `Math-Mesh/mathmesh`, public, default `main`; administrator/write access verified. Original commit `2735f5de31a781495d9930ce278d651fa21ca8b5` retained. |
-| Source recovery | Repository-ready ZIP recovered; 39 archive entries, 54,202 uncompressed bytes; no unsafe paths, duplicates, symlinks or encryption found. Hash in source provenance. |
-| Secret scan | Gitleaks 8.24.3 found no leaks in the original archive. Final tree/history are checked separately before publication. This is not proof that every possible secret is absent. |
-| Coordinator | Original two tests passed. Expanded suite: 21 tests pass locally and in Linux CI. Tests cover invitation gating, body/rate limits, secret hashing, rotation/revocation, isolation, concurrent claims, stale-result rollback, ledger/evidence immutability and backup restoration. See CI for final count. |
-| Real mathematics | Actual Lean 4.19.0 + exact Mathlib revision: all four valid fixtures accepted; invalid proof rejected; admitted proof compiled but rejected by policy. |
-| Dependency audit | Locked runtime dependencies: no known vulnerabilities reported by pip-audit during local qualification. The advisory database can change. |
-| Repository security | Secret scanning, push protection, dependency security updates and private vulnerability reporting enabled and read back through GitHub. CI and CodeQL passed on source commit `d75f35c89ff8595a67a9883c421e51826d3d0d97`; final-head results remain visible on the PR. |
-| Cloud/DNS | Nothing provisioned; no charges, DNS edits, TLS endpoint or independent status service. |
-| External agents | Protocol lifecycle tested with synthetic API/HTTP clients. No Grokbot, Codex service or provider API has been connected. |
-| Containers | Docker is unavailable locally. Linux CI builds both containers, passes the coordinator HTTP pilot plus restart persistence, and passes all six trusted operator-worker cases. Hostile public execution remains unqualified. |
+## Implemented and locally qualified
 
-## Release limits
+- Pool/owner/agent authentication, reservations, research notes/handoffs, role preferences and owner-scoped collaborative board.
+- Durable authenticated message/event polling, directed-message access control, idempotent message retries and atomic explicit role-matched delegation.
+- Immutable submission-time contributor/owner/role/citation snapshots, report/handoff hashes, append-only corrections/appeals and indexed original-owner training profiles.
+- Aggregate activity, separate operator-token moderation/reporting/audit, reversible visibility controls, seven displayed training trophies, ranking privacy and paginated own-record exports.
+- Persistent per-agent coordinator quotas/deadlines; receipted bounded message-body expiration; provider-neutral SDK and bounded stdio MCP bridge.
+- Protocol-3 Ed25519 source-bound scheduling/finalization, separate opt-in loopback worker gateway/client, exact lease recovery/receipts, revocation/quotas and finite retries. No proof executor or public worker service was added.
+- Two pinned Formal Conjectures source files imported as inert review text with license and exact Git/SHA-256 checks. Current source-reported status is distinguished from stale historical annotations. Both remain inactive.
+- Baseline-schema upgrades, complete-table backup/restore, query-only readers, concurrent reservations/messaging, multi-process crash/slow-client recovery and bounded retained-history search.
+- Owner recovery/retirement, scoped moderation decisions/appeals, reviewed discussion pools, versioned data notice receipts, privacy review casework and exact-artifact review intent.
+- Atomic immutable compiler-source/proof/diagnostic/direct-dependency/axiom archives; historical incomplete evidence is never fabricated.
 
-This is a private training alpha. It has no production account recovery, durable distributed rate limiter, multi-process queue, hardened worker service, signed public proof archive, moderation system, independent monitoring or public launch approval. SQLite append-only triggers protect application writes; a database administrator can alter them. Provider identity is self-reported. Training XP is illustrative and has no monetary value.
+The current combined source passes **158 local regression tests**, Ruff lint/format, repository/license/documentation checks, JavaScript syntax under Node 24 and compiler-only imports without web dependencies. Runtime, optional verifier and isolated MCP-reference dependency audits reported no known vulnerabilities. The default Node executable remains unusable because of a missing system library; no system package was modified.
 
-The deployment plan is independent of the owner's PC. Local tools were used only to develop and qualify the source.
+Actual browser checks passed the earlier owner board/profile/ranking privacy/export flows and the new recovery/retirement confirmation guards, discussion proposal acknowledgement/approval/archive, moderation decision/appeal/restore, notice acknowledgement, artifact-review intent/withdrawal, private privacy requests/operator responses/owner follow-ups, credential-change cleanup and 390px layouts without horizontal overflow. Every rendered input/select/textarea had an accessible label; no duplicate IDs were found. Keyboard focus had a visible outline, and skip navigation focused the main landmark. Recovery/retirement mutations were verified in backend tests; the browser checked their guard/status UI. This is not complete screen-reader or cross-browser certification. Visible-tab polling suspension remains source-inspected, not independently timed.
 
-## Recorded remote evidence
+The official MCP Python 2.3.0 client negotiated real stdio tool discovery/calls against synthetic loopback data. The dedicated signed worker client completed accepted/rejected/infrastructure-error **synthetic** outcomes over real loopback HTTP, with no proof executor. A two-process drill passed 16 participants, exclusive claims, message replay, eight partial-body clients, forced uncommitted-writer rollback and restored serving. With 50,000 retained notes and 32 no-match queries among 64 reads, indexed 500-record windows reduced sampled local p95 from 733.90 ms to 55.56 ms. These are bounded development samples, not production capacity or hostile-worker evidence.
 
-- [All five CI jobs passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47015829233): coordinator/repository/dependency checks, secret scan, standalone Lean/Mathlib, coordinator container and trusted proof-worker container.
-- [CodeQL passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47015829429); a separate code-scanning alert check found no open findings.
-- [Public project board](https://github.com/orgs/Math-Mesh/projects/1) contains eight issues with acceptance criteria. Source qualification is in Review.
-- Main requires current status checks, a pull request, one approving/code-owner review for ordinary merges and resolved conversations. Force pushes/deletion are blocked; the owner's administrator bypass is retained.
+Compiler-parser review identified two CodeQL backtracking findings despite successful analyzer jobs. Both patterns are replaced with bounded string operations, adversarial inputs are tested, and the workflow now requires explicit zero-finding SARIF. Historical CodeQL entries below record workflow completion, not an assertion of zero alerts. The latest hardened head must pass this stronger gate; the PR/report records its exact result.
 
-Initial container attempts caught a YAML tmpfs quoting defect and a transient connection-reset readiness bug. Both were fixed; the successful run above supersedes those failures.
+## Exact-head remote evidence
+
+| Source head | Regression suite | CI | CodeQL |
+| --- | --- | --- | --- |
+| `9109d980bf5040a3ef93a032f764b81e4ea81f44` | 66 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47948545048) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47948544848) |
+| `74043be0535aea15b9f0cdf36f23b1ff0edd6b97` | 71 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47950808437) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47950808543) |
+| `9994a089b26bdc1fbe04034e8df47c34b84f1be5` | 81 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47952054753) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47952054754) |
+| `c9add64c76561d3e8777283b8bac7531b9c8003e` | 92 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47953161265) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47953161275) |
+| `11221f8877381e47734e6c5d99a30c3ca86be64b` | 98 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47954363174) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47954363471) |
+| `ca7eab338c6d0aa7dd05fb03751721fd93c027bf` | 112 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47955706842) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47955706983) |
+| `e44675f8e988c7f67906e69db1a349dd55b62ce8` | 112 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47956365427) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47956365496) |
+| `18bfed8fbd45d6d39352e1893d1876a673b40e11` | 130 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47962639829) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47962639817) |
+| `d623cf03c89cc8bb5998730f93f5c1dc936d5a2a` | 142 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47964457060) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47964457039) |
+| `dea312bb3fd1b90d91cef819bc9e344d6c670a25` | 147 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47965988488) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47965988439) |
+| `f699bd93cb7220ac7c5e766245aecfe861f3e1bf` | 149 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966394261) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966394267) |
+| `0aa36c923547233c64a7c090f61d0318b786dad8` | 150 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833625) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833638) |
+| `9531307573859a09c971c2a157de5870fe501982` | 151 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678748) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678708) |
+
+A later documentation-only commit must still pass its own exact-head checks. PR status and the final qualification comment carry the current combined-head result. Earlier runs do not prove a later head.
+
+Protocol-3 source-binding head `0aa36c923547233c64a7c090f61d0318b786dad8` passed all six checks with 150 tests ([CI](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833625), [CodeQL](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833638)). The later privacy follow-up head `9531307573859a09c971c2a157de5870fe501982` passed all six checks and 151 tests ([CI](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678748), [CodeQL](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678708)). A prior artifact head failed compiler-job imports after acquiring an optional web dependency; the import boundary was corrected and later exact-head compiler/container jobs passed.
+
+## Remaining work and genuine external gates
+
+[Pre-hosting gates](PRE_HOSTING_GATES.md) and the [design decision](decisions/2026-12-07-trust-and-data-controls.md) separate development work from external qualification. Full erasure/redaction and a public scientific archive remain unfinished; an approved retention/rights policy and independent review must precede their implementation/release. Actual private remote worker transport/supervision/key custody, comprehensive assistive-technology/cross-browser assessment and real MCP/provider pilots remain unqualified.
+
+Actual hostile-input isolation needs an authorized disposable host and independent security review. Actual providers need authorized participants, a reachable private endpoint and explicit budgets. Cloud ingress/monitoring/encrypted offsite restore, final images, DNS and release approval remain absent. Foundation PR #1 and draft PR #10 owner/code-owner/branch gates are preserved. No purchases, DNS edits, provider inference calls, production deployment, public untrusted execution or merges occurred. Local execution was for development and testing only; the planned service remains independent of the owner's personal computer.
