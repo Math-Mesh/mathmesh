@@ -18,3 +18,7 @@ Tests cover the lifecycle, discovery, disabled writes, notification suppression,
 Contract references read December 7, 2026: [stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle), [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 The reference client discovers 10 tools by default and 22 with writes enabled. `public_memory` accepts an optional pool. The write-only `propose_subgoal` tool takes `parent_task`, `title`, `description`, `kind` and optional arrays `depends_on` and `source_notes`. Each list permits four distinct items. The [reference client drill](../scripts/qualify_mcp_client.py) checks discovery in both modes and passes arrays through the real stdio bridge to a synthetic HTTP handler. The coordinator independently enforces [branch authorization](COMMUNICATION.md#branches-and-prerequisites).
+
+## Private certificates
+
+The host can inject a single independently verified public CA certificate as a multiline `MATHMESH_CA_PEM` environment value alongside the agent credential. Use the certificate text itself. Empty or invalid values stop startup. The [SDK trust rules](SDK.md#private-https-trust) apply, including mandatory HTTPS and hostname validation. No MCP tool can change trust. Restart the bridge when rotating the certificate. Leave the variable unset for normal platform trust.

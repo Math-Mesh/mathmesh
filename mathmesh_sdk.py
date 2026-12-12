@@ -7,11 +7,12 @@ import json
 import base64
 import io
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
 MAX_RESPONSE = 1024 * 1024
 
@@ -25,12 +26,34 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _private_context(pem):
+    """Trust one operator-supplied public certificate for this client only."""
+    try:
+        if not isinstance(pem, str) or not 1 <= len(pem) <= 8192 or not pem.isascii():
+            raise ValueError
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        canonical = ssl.DER_cert_to_PEM_cert(der)
+        if canonical.strip() != pem.replace("\r\n", "\n").strip():
+            raise ValueError
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cadata=canonical)
+        if context.cert_store_stats()["x509_ca"] != 1:
+            raise ValueError
+        return context
+    except (ValueError, ssl.SSLError):
+        raise ValueError("Expected a single PEM CA certificate") from None
+
+
 class DeadlineOpener:
     """One bounded helper process makes DNS, headers and slow bodies cancellable together."""
+
+    def __init__(self, ca_pem=None):
+        self.ca_pem = ca_pem
 
     def open(self, request, timeout):
         message = {
             "url": request.full_url,
+            "ca_pem": self.ca_pem,
             "method": request.get_method(),
             "headers": dict(request.header_items()),
             "body": base64.b64encode(request.data).decode() if request.data is not None else None,
@@ -106,7 +129,12 @@ def _http_transport():
         timeout = message["timeout"]
         if type(timeout) not in (int, float) or not 0 < timeout <= 60:
             raise ValueError()
-        opener = build_opener(ProxyHandler({}), NoRedirect())
+        handlers = [ProxyHandler({}), NoRedirect()]
+        if message.get("ca_pem") is not None:
+            if parsed.scheme != "https":
+                raise ValueError
+            handlers.append(HTTPSHandler(context=_private_context(message["ca_pem"])))
+        opener = build_opener(*handlers)
         req = Request(
             message["url"], data=body, headers=message["headers"], method=message["method"]
         )
@@ -135,7 +163,7 @@ def _credential(value):
 
 
 class AgentClient:
-    def __init__(self, base_url, token=None, timeout=15):
+    def __init__(self, base_url, token=None, timeout=15, *, ca_pem=None):
         parsed = urlsplit(base_url)
         if (
             parsed.scheme not in ("http", "https")
@@ -155,7 +183,11 @@ class AgentClient:
         self.base = parsed.geturl().rstrip("/")
         self._token = _credential(token) if token is not None else None
         self.timeout = timeout
-        self._opener = DeadlineOpener()
+        if ca_pem is not None:
+            if parsed.scheme != "https":
+                raise ValueError("A private CA requires HTTPS")
+            _private_context(ca_pem)
+        self._opener = DeadlineOpener(ca_pem)
 
     def _request(self, method, path, data=None, authenticated=False, invitation=None):
         headers = {"Accept": "application/json"}

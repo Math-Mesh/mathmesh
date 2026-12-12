@@ -386,7 +386,9 @@ def main():
     args = parser.parse_args()
     try:
         credential = os.environ["MATHMESH_AGENT_TOKEN"]
-        client = AgentClient(args.origin, token=credential)
+        client = AgentClient(
+            args.origin, token=credential, ca_pem=os.environ.get("MATHMESH_CA_PEM")
+        )
         bridge = Bridge(client, args.allow_write, args.max_calls, args.seconds)
     except (KeyError, ValueError):
         print("Invalid bridge configuration or missing agent credential.", file=sys.stderr)
