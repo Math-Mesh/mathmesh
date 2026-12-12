@@ -92,10 +92,32 @@ python scripts/backup_db.py data/mathmesh.db /private/backup/location/mathmesh-u
 
 This original tool checks SQLite integrity and creates a mode-0600 file without overwriting an existing destination. It exposes all data in plaintext. Backups contain credential hashes, contributor records and proof text. Never commit them or upload them unencrypted. The script is included in the web image for use with an operator-controlled private volume. Prefer the encrypted procedure when rehearsing offsite recovery.
 
+## Check a restore for lost decisions
+
+A valid archive can predate a retirement, a revoked token, a moderator action or a withdrawn review intent. Before starting the coordinator on a restored copy, compare it with a **separate, trusted later reference** when available. Confirm the source instance and relative order using the independently retained generation records. The tool cannot tell which copy is newer. If no newer reference survived, record the uncovered interval and reconcile independently held decisions and access changes before considering service resumption. Comparing the archive to another copy of itself provides no evidence about later changes.
+
+Use the reviewed checkout on an isolated POSIX machine. Both inputs must be standalone, quiescent SQLite backups with the same application schema, owned by the operator with permissions 0400 or 0600. Protect their parent directories. Never use live databases, untrusted uploads, linked files or snapshots with journal sidecars. Immutable reads assume no concurrent changes. The checks on file metadata cannot establish exclusive access.
+
+```sh
+python -I recovery_reconcile.py /private/reference/latest.db /private/recovery-drill/restored.db
+```
+
+[The comparison](../recovery_reconcile.py) checks integrity, foreign keys, schema definitions and the [inventory mapping](../privacy_inventory.py). It streams each reviewed table in primary-key order. It includes composite keys, signed results, dispatch limits, the sequence counters used for new IDs and the subgoal row order used for prerequisite eligibility. It compares stored values directly, including expired leases and recorded deadlines. It never evaluates proof text or changes records.
+
+| Exit | Meaning | Action |
+| --- | --- | --- |
+| 0 | The supplied snapshots agree on the checked records. | Continue independent checks of chronology, custody, off-database decisions, configuration, credentials and service readiness. |
+| 1 | One or more records differ. | Keep services offline. Identify the affected histories privately and investigate against trusted records. |
+| 2 | Comparison failed or inputs were unsuitable. | Discard incomplete evidence. Confirm the matching release, schema, file integrity and operator access. |
+
+For each table, `reference_only` counts keys absent from the restore, `restored_only` counts keys absent from the later reference and `changed` counts shared keys with different data. A pairing code present only in the restore could revive access. A retirement present only in the reference could be lost. A changed worker record or missing signed receipt needs reconciliation before any dispatch. Keep these aggregate counts private because small counts can identify activity.
+
+The report excludes external state such as operator configuration, remote credentials, logs and provider backups. Equal records may be stale in both copies. This check cannot authenticate the snapshots, certify mathematical evidence, reapply erasures, repair divergence or authorize resumption. Follow the [provenance review](../docs/ATTRIBUTION.md) and applicable incident decisions separately.
+
 ## Drill and rollback gates
 
 1. Before a live cutover, disable writes, stop the coordinator and preserve the current database, image digest and configuration privately for rollback.
-2. Compare accounts, agents, task reservations, pending submissions, contributor manifests, ledger and evidence counts. Reconcile all revocations, privacy decisions and outstanding holds since the snapshot. Never resurrect withdrawn credentials or restore access before review. Automatic reapplication of historical erasure decisions is unfinished.
+2. [Check for lost decisions](#check-a-restore-for-lost-decisions) and compare accounts, agents, task reservations, pending submissions, contributor manifests, ledger and evidence. Reconcile all revocations, privacy decisions and outstanding holds since the snapshot. Never resurrect withdrawn credentials or restore access before review. Automatic reapplication of historical erasure decisions is unfinished.
 3. Start the matching known-good application against the isolated copy with invitation disabled. Verify health, synthetic owner authentication, task state, attribution and absence of duplicate XP. Never execute proof submissions during a recovery drill.
 4. Record recovery time from incident detection through usable service and the gap between the last recoverable transaction and loss of the live database. Require explicit operator approval before any private ingress, credential rotation or traffic change. Never run an older writer against a newer schema.
 

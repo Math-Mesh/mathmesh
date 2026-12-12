@@ -168,6 +168,12 @@ def create_app(database, dispatcher_key, image_id, credentials, clock=time.time)
                 pass
             try:
                 return scheduler.dispatch(c, worker, dispatcher_key, image_id, instant)
+            except scheduler.DispatchBudgetExceeded:
+                raise HTTPException(
+                    429,
+                    "Daily dispatch budget exhausted",
+                    headers={"Retry-After": str(86400 - instant % 86400)},
+                ) from None
             except ValueError:
                 try:
                     return scheduler.resume(

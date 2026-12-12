@@ -65,6 +65,7 @@ _OPTIONAL = {
     "subgoal_dependencies": "subgoal prerequisite",
     "subgoal_sources": "subgoal note",
     "signed_workers": "id public_key enabled",
+    "signed_dispatch_limits": "scope daily_limit",
     "signed_jobs": "id submission worker key_id envelope expires state result_sha256",
     "signed_job_keys": "job dispatcher_public worker_public",
     "signed_receipts": "job envelope finalized_at",
@@ -72,7 +73,7 @@ _OPTIONAL = {
     "gateway_usage": "worker minute calls",
 }
 # Worker identity and aggregate rate counters have no owner link.
-_GLOBAL = {"signed_workers", "gateway_usage"}
+_GLOBAL = {"signed_workers", "gateway_usage", "signed_dispatch_limits"}
 
 
 def _check_schema(c):
@@ -104,7 +105,7 @@ def _check_schema(c):
             raise InventoryError("Incomplete optional schema.")
     if ("subgoal_dependencies" in tables) != has_branch_view:
         raise InventoryError("Incomplete branch schema.")
-    if "signed_job_keys" in tables and "signed_jobs" not in tables:
+    if {"signed_job_keys", "signed_dispatch_limits"} & tables and "signed_jobs" not in tables:
         raise InventoryError("Missing signed job history.")
     return tables
 

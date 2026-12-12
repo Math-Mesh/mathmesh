@@ -13,9 +13,19 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from verifier.exchange import canonical, sha256, check_input
 from verifier.review import TOOLCHAIN, MATHLIB_REVISION, apply_result, audit, source_text
 
-SCHEMA = """
+# All persisted scheduler generations have issued exactly ten-minute leases.
+# Changing this duration requires migrating the dispatch-day calculation below.
+LEASE_SECONDS = 600
+DEFAULT_GLOBAL_DISPATCHES = 100
+DEFAULT_WORKER_DISPATCHES = 20
+MAX_DAILY_DISPATCHES = 10_000
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS signed_workers(
  id TEXT PRIMARY KEY, public_key BLOB NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)));
+CREATE TABLE IF NOT EXISTS signed_dispatch_limits(
+ scope TEXT PRIMARY KEY NOT NULL,
+ daily_limit INTEGER NOT NULL CHECK(typeof(daily_limit)='integer' AND daily_limit BETWEEN 0 AND {MAX_DAILY_DISPATCHES}));
 CREATE TABLE IF NOT EXISTS signed_jobs(
  id TEXT PRIMARY KEY, submission TEXT NOT NULL REFERENCES submissions(id), worker TEXT NOT NULL REFERENCES signed_workers(id),
  key_id TEXT NOT NULL, envelope TEXT NOT NULL, expires INTEGER NOT NULL,
@@ -38,6 +48,8 @@ CREATE TRIGGER IF NOT EXISTS signed_receipts_no_update BEFORE UPDATE ON signed_r
  BEGIN SELECT RAISE(ABORT,'Signed receipts are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS signed_receipts_no_delete BEFORE DELETE ON signed_receipts
  BEGIN SELECT RAISE(ABORT,'Signed receipts are retained'); END;
+CREATE INDEX IF NOT EXISTS signed_jobs_by_expiry ON signed_jobs(expires,worker);
+CREATE INDEX IF NOT EXISTS signed_jobs_by_submission ON signed_jobs(submission);
 CREATE UNIQUE INDEX IF NOT EXISTS signed_jobs_one_submission ON signed_jobs(submission) WHERE state='leased';
 CREATE UNIQUE INDEX IF NOT EXISTS signed_jobs_one_worker ON signed_jobs(worker) WHERE state='leased';
 CREATE TRIGGER IF NOT EXISTS signed_job_identity BEFORE UPDATE ON signed_jobs
@@ -189,7 +201,7 @@ def open_signed(envelope, public_key, kind, instant):
     require(
         type(start) is int
         and type(end) is int
-        and 0 < end - start <= 600
+        and 0 < end - start <= LEASE_SECONDS
         and start <= instant < end,
         "Expired or future job",
     )
@@ -215,8 +227,74 @@ def open_signed(envelope, public_key, kind, instant):
     return payload
 
 
+class DispatchBudgetExceeded(ValueError):
+    """New dispatches have reached the UTC day limit or have been paused."""
+
+
+def set_dispatch_limit(c, daily_limit, *, worker_id=None):
+    """Operator-only. Omitting the worker sets the database-wide cap."""
+    require(
+        type(daily_limit) is int and 0 <= daily_limit <= MAX_DAILY_DISPATCHES,
+        "Invalid daily dispatch limit",
+    )
+    with transaction(c):
+        if worker_id is not None:
+            require(
+                type(worker_id) is str
+                and worker_id != "*"
+                and c.execute("SELECT 1 FROM signed_workers WHERE id=?", (worker_id,)).fetchone(),
+                "Unknown worker",
+            )
+        # The global scope cannot be a registered worker ID.
+        scope = "*" if worker_id is None else worker_id
+        c.execute(
+            """INSERT INTO signed_dispatch_limits(scope,daily_limit) VALUES(?,?)
+            ON CONFLICT(scope) DO UPDATE SET daily_limit=excluded.daily_limit""",
+            (scope, daily_limit),
+        )
+
+
+def dispatch_budget(c, worker_id, instant):
+    """Read one consistent, count-only snapshot for a registered worker and UTC day."""
+    require(type(instant) is int and 0 <= instant < 2**63 - 86400 - LEASE_SECONDS, "Invalid time")
+    require(type(worker_id) is str and worker_id != "*", "Unknown worker")
+    start = instant - instant % 86400
+    reset = start + 86400
+    # Expiry is immutable even on revocation. Shift both bounds by the fixed
+    # lease length to count *issuance* days, including pre-upgrade history.
+    row = c.execute(
+        """SELECT coalesce(g.daily_limit,?) AS global_limit,
+                  coalesce(p.daily_limit,?) AS worker_limit,
+                  count(j.expires) AS global_used,
+                  count(j.expires) FILTER (WHERE j.worker=w.id) AS worker_used
+           FROM signed_workers w
+           LEFT JOIN signed_dispatch_limits g ON g.scope='*'
+           LEFT JOIN signed_dispatch_limits p ON p.scope=w.id
+           LEFT JOIN signed_jobs j ON j.expires>=? AND j.expires<?
+           WHERE w.id=? GROUP BY w.id""",
+        (
+            DEFAULT_GLOBAL_DISPATCHES,
+            DEFAULT_WORKER_DISPATCHES,
+            start + LEASE_SECONDS,
+            reset + LEASE_SECONDS,
+            worker_id,
+        ),
+    ).fetchone()
+    require(row, "Unknown worker")
+    global_limit, worker_limit, global_used, worker_used = row
+    return {
+        "resets_at": reset,
+        "global_limit": global_limit,
+        "global_used": global_used,
+        "worker_limit": worker_limit,
+        "worker_used": worker_used,
+        "remaining": max(0, min(global_limit - global_used, worker_limit - worker_used)),
+    }
+
+
 def dispatch(c, worker_id, dispatcher_key, image_id, instant):
     with transaction(c):
+        budget = dispatch_budget(c, worker_id, instant)
         c.execute(
             "UPDATE signed_jobs SET state='expired' WHERE state='leased' AND expires<=?", (instant,)
         )
@@ -234,6 +312,8 @@ def dispatch(c, worker_id, dispatcher_key, image_id, instant):
             ).fetchone(),
             "Worker already holds a job",
         )
+        if not budget["remaining"]:
+            raise DispatchBudgetExceeded("Daily dispatch budget exhausted")
         active = c.execute("SELECT count(*) FROM signed_jobs WHERE state='leased'").fetchone()[0]
         require(active < 16, "Global offline verifier concurrency cap reached")
         pending = c.execute("""SELECT s.*,t.statement,t.pool FROM submissions s JOIN tasks t ON t.id=s.task
@@ -258,7 +338,7 @@ def dispatch(c, worker_id, dispatcher_key, image_id, instant):
             "mathlib_revision": MATHLIB_REVISION,
             "image_id": image_id,
             "issued_at": instant,
-            "expires_at": instant + 600,
+            "expires_at": instant + LEASE_SECONDS,
         }
         envelope = seal(payload, dispatcher_key)
         open_signed(envelope, dispatcher_key.public_key(), "job", instant)

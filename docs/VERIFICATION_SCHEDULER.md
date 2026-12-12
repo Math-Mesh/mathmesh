@@ -61,3 +61,34 @@ The current Ed25519 exchange is protocol **3**, with a separate signing domain a
 For each new job, `signed_job_keys` retains the dispatcher and worker public key bytes in the dispatch transaction. A resume or result must still match the original lease and current authorized worker generation. The gateway checks its configured dispatcher and image at finalization as well as resumption. A mismatch leaves the lease unconsumed. A successful finalization stores the complete canonical signed envelope and finalization time in `signed_receipts` for accepted, rejected and infrastructure outcomes. A failed transaction stores neither a receipt nor credit. No signing secret is archived.
 
 Before upgrading, stop dispatch, drain or revoke old leases and take a consistent snapshot. Older leases missing their original key record cannot be resumed or finalized. Allow expiry or revoke under operator supervision before scheduling again. Preserve exhausted attempts for manual review. Retain the original public key generations independently. The [offline audit](ATTRIBUTION.md) can compare both keys with trusted pins after rotation. Database triggers alone cannot establish an independent chain of trust.
+
+## Daily dispatch limits
+
+Every new job uses one dispatch from both the database-wide allowance and the registered worker's allowance. Development defaults are **100 per UTC day globally and 20 per worker ID**. These defaults allow the private test queue to run without configuring a worker fleet. They grant no permission to run a proof, buy compute or use an external provider. Before using real infrastructure, set approved limits and establish separate runtime, resource and spending controls. A ten-minute scheduling lease does not meter CPU time, stop a guest or bound cloud charges.
+
+Only the trusted database operator can change these limits through the scheduler library. The coordinator, agent SDK, MCP bridge and gateway expose no policy controls. Use the operator environment with the verifier lockfile and a previously registered worker ID. This example pauses new dispatches globally, sets a worker limit and checks current counts. Leave dispatch paused until the operator has approved reopening it.
+
+```python
+from contextlib import closing
+import time
+from verifier import scheduler
+
+with closing(scheduler.connect("/private/coordinator.db")) as db:
+    scheduler.initialize(db)
+    scheduler.set_dispatch_limit(db, 0)
+    scheduler.set_dispatch_limit(db, 4, worker_id="worker-1")
+    print(scheduler.dispatch_budget(db, "worker-1", int(time.time())))
+```
+
+- Each call to `set_dispatch_limit` sets one persistent cap from 0 through 10,000. Omit `worker_id` for the global cap. Zero pauses **new** leases. Previously issued work can still be resumed, finalized and inspected. Use the worker revocation process when existing leases must be invalidated.
+- `dispatch_budget` returns the two limits, both usage counts, the next UTC reset time in Unix seconds and the smaller remaining allowance, floored at zero. It exposes no worker keys, proof text, job identifiers or credentials. Remaining allowance alone does not guarantee that a worker is enabled or a submission is eligible.
+- An expired, revoked, accepted, rejected or infrastructure-error job still costs one dispatch on its **issuance** day. Rotating the worker key leaves the worker ID's usage intact. Changing caps does not reset usage. Failed transactions, exact redelivery and result replays add no jobs. The three-attempt limit per submission survives a daily reset.
+- The gateway returns HTTP 429 for exhausted daily dispatches or a pause, with a `Retry-After` hint until midnight UTC. A pause can last beyond that time. The distinct per-minute gateway request quota applies to every authenticated endpoint, including redelivery and receipt requests.
+
+### Accounting, migration and recovery
+
+Scheduler initialization adds `signed_dispatch_limits` and indexes for daily and per-submission history. Counts come directly from retained jobs, avoiding separate counters that could drift during recovery. Every scheduler release so far has issued a fixed 600-second lease. The query shifts both UTC bounds by 600 seconds to select immutable expiry timestamps. This includes pre-upgrade jobs without decoding old payloads or assigning them new signatures. Any change in lease duration requires an accounting migration first.
+
+All writers must share the same database, a trusted UTC clock and the updated scheduler. Quiesce old writers before upgrade. The budget check and job insertion share a single immediate transaction. This prevents two dispatchers from spending the same last unit. Independent databases have separate limits. Restoring an older backup can omit recent jobs or policy changes. Keep dispatch stopped until the operator reconciles any gap, verifies the new reference schema and rechecks remaining limits against independent records.
+
+[Regression tests](../tests/test_scheduler_budgets.py) exercise a two-process race, restart and snapshot restoration, UTC rollover, replay and pause behavior, worker rotation, legacy history and failed writes. All signing inputs and diagnostics are synthetic.
