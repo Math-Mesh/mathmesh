@@ -210,7 +210,14 @@ def create_app(database, dispatcher_key, image_id, credentials, clock=time.time)
             ):
                 raise HTTPException(422, "Result is not scoped to this worker")
             try:
-                return scheduler.finalize(c, value["envelope"], value["diagnostics"], instant)
+                return scheduler.finalize(
+                    c,
+                    value["envelope"],
+                    value["diagnostics"],
+                    instant,
+                    dispatcher_public=dispatcher_key.public_key(),
+                    image_id=image_id,
+                )
             except (ValueError, RuntimeError):
                 raise HTTPException(
                     409, "Result refused; inspect lease, authority, evidence or terminal state"

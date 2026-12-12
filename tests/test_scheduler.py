@@ -104,6 +104,7 @@ def test_diagnostic_tampering_and_stale_state_roll_back_receipt_and_credit(clien
         assert c.execute("SELECT state FROM signed_jobs").fetchone()[0] == "leased"
         assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
         assert c.execute("SELECT count(*) FROM verification_events").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM signed_receipts").fetchone()[0] == 0
         assert (
             c.execute("SELECT status FROM submissions WHERE id=?", (sid,)).fetchone()[0]
             == "pending"
@@ -239,3 +240,81 @@ def test_complete_source_fingerprint_and_legacy_protocol_fail_closed(client, sig
             queue.resume(c, "worker", dispatcher.public_key(), IMAGE, INSTANT)
         assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
         assert c.execute("SELECT state FROM signed_jobs").fetchone()[0] == "leased"
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "rejected", "infrastructure_error"])
+def test_signed_receipt_survives_rotation_and_restore(signing, tmp_path, outcome):
+    from pathlib import Path
+    import sqlite3
+    from scripts.backup_db import backup
+    from verifier.exchange import canonical
+
+    _, dispatcher, worker = signing
+    packet = dispatched(dispatcher)
+    signed = result(packet, dispatcher, worker, outcome=outcome)
+    restored = tmp_path / "receipt.db"
+    with queue.connect(coordinator.DB) as c:
+        queue.finalize(c, signed, DIAGNOSTICS, INSTANT + 1)
+        new_key = Ed25519PrivateKey.generate().public_key()
+        queue.register_worker(c, "worker", new_key.public_bytes_raw())
+    backup(Path(coordinator.DB), restored)
+    with queue.connect(restored) as c:
+        queue.initialize(c)
+        row = c.execute("SELECT * FROM signed_receipts JOIN signed_job_keys USING(job)").fetchone()
+        assert row["job"] == signed["payload"]["job_id"]
+        assert row["dispatcher_public"] == dispatcher.public_key().public_bytes_raw()
+        assert row["worker_public"] == worker.public_key().public_bytes_raw()
+        assert row["envelope"].encode() == canonical(signed)
+        opened = queue.open_signed(
+            json.loads(row["envelope"]), worker.public_key(), "result", row["finalized_at"]
+        )
+        assert opened["outcome"] == outcome
+        for sql in [
+            "DELETE FROM signed_receipts",
+            "DELETE FROM signed_job_keys",
+            "UPDATE signed_receipts SET finalized_at=0",
+            "UPDATE signed_job_keys SET worker_public=randomblob(32)",
+        ]:
+            with pytest.raises(sqlite3.IntegrityError):
+                c.execute(sql)
+
+
+def test_changed_gateway_configuration_cannot_consume_old_lease(signing):
+    _, dispatcher, worker = signing
+    packet = dispatched(dispatcher)
+    signed = result(packet, dispatcher, worker)
+    other = Ed25519PrivateKey.generate().public_key()
+    with queue.connect(coordinator.DB) as c:
+        for key, image in [(other, IMAGE), (dispatcher.public_key(), "sha256:" + "b" * 64)]:
+            with pytest.raises(ValueError):
+                queue.finalize(
+                    c, signed, DIAGNOSTICS, INSTANT, dispatcher_public=key, image_id=image
+                )
+            with pytest.raises(ValueError):
+                queue.resume(c, "worker", key, image, INSTANT)
+        assert c.execute("SELECT count(*) FROM signed_receipts").fetchone()[0] == 0
+        assert c.execute("SELECT state FROM signed_jobs").fetchone()[0] == "leased"
+        queue.finalize(
+            c,
+            signed,
+            DIAGNOSTICS,
+            INSTANT,
+            dispatcher_public=dispatcher.public_key(),
+            image_id=IMAGE,
+        )
+
+
+def test_legacy_lease_never_acquires_invented_signatures(signing):
+    _, dispatcher, worker = signing
+    packet = dispatched(dispatcher)
+    signed = result(packet, dispatcher, worker)
+    with queue.connect(coordinator.DB) as c:
+        # Simulate a pre-upgrade database which lacked the key/receipt tables.
+        c.executescript("DROP TABLE signed_job_keys; DROP TABLE signed_receipts;")
+        queue.initialize(c)
+        with pytest.raises(ValueError, match="Missing"):
+            queue.finalize(c, signed, DIAGNOSTICS, INSTANT)
+        with pytest.raises(ValueError, match="Missing"):
+            queue.resume(c, "worker", dispatcher.public_key(), IMAGE, INSTANT)
+        assert c.execute("SELECT count(*) FROM signed_receipts").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0

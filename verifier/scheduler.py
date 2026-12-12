@@ -21,6 +21,23 @@ CREATE TABLE IF NOT EXISTS signed_jobs(
  key_id TEXT NOT NULL, envelope TEXT NOT NULL, expires INTEGER NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('leased','expired','accepted','rejected','infrastructure_error')),
  result_sha256 TEXT);
+CREATE TABLE IF NOT EXISTS signed_job_keys(
+ job TEXT PRIMARY KEY REFERENCES signed_jobs(id),
+ dispatcher_public BLOB NOT NULL CHECK(length(dispatcher_public)=32),
+ worker_public BLOB NOT NULL CHECK(length(worker_public)=32),
+ CHECK(dispatcher_public!=worker_public));
+CREATE TABLE IF NOT EXISTS signed_receipts(
+ job TEXT PRIMARY KEY REFERENCES signed_jobs(id),
+ envelope TEXT NOT NULL CHECK(length(envelope)<=8192),
+ finalized_at INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS signed_keys_no_update BEFORE UPDATE ON signed_job_keys
+ BEGIN SELECT RAISE(ABORT,'Dispatch public keys are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS signed_keys_no_delete BEFORE DELETE ON signed_job_keys
+ BEGIN SELECT RAISE(ABORT,'Dispatch public keys are retained'); END;
+CREATE TRIGGER IF NOT EXISTS signed_receipts_no_update BEFORE UPDATE ON signed_receipts
+ BEGIN SELECT RAISE(ABORT,'Signed receipts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS signed_receipts_no_delete BEFORE DELETE ON signed_receipts
+ BEGIN SELECT RAISE(ABORT,'Signed receipts are retained'); END;
 CREATE UNIQUE INDEX IF NOT EXISTS signed_jobs_one_submission ON signed_jobs(submission) WHERE state='leased';
 CREATE UNIQUE INDEX IF NOT EXISTS signed_jobs_one_worker ON signed_jobs(worker) WHERE state='leased';
 CREATE TRIGGER IF NOT EXISTS signed_job_identity BEFORE UPDATE ON signed_jobs
@@ -256,6 +273,14 @@ def dispatch(c, worker_id, dispatcher_key, image_id, instant):
                 payload["expires_at"],
             ),
         )
+        c.execute(
+            "INSERT INTO signed_job_keys VALUES(?,?,?)",
+            (
+                payload["job_id"],
+                dispatcher_key.public_key().public_bytes_raw(),
+                worker["public_key"],
+            ),
+        )
         return {"job": envelope, "statement": pending["statement"], "proof": pending["proof"]}
 
 
@@ -285,7 +310,33 @@ def sign_result(
     return envelope
 
 
-def finalize(c, envelope, diagnostics, instant):
+def authenticated_job(c, stored, worker_key, instant, dispatcher_public=None, image_id=None):
+    """Recheck the dispatch signature and the exact lease, including worker key generation."""
+    keys = c.execute("SELECT * FROM signed_job_keys WHERE job=?", (stored["id"],)).fetchone()
+    require(keys and keys["worker_public"] == worker_key, "Missing or stale dispatch keys")
+    if dispatcher_public is not None or image_id is not None:
+        require(
+            dispatcher_public is not None
+            and image_id is not None
+            and keys["dispatcher_public"] == dispatcher_public.public_bytes_raw(),
+            "Dispatcher authority changed",
+        )
+    authority = Ed25519PublicKey.from_public_bytes(keys["dispatcher_public"])
+    envelope = decode_envelope(stored["envelope"].encode())
+    job = open_signed(envelope, authority, "job", instant)
+    require(
+        job["job_id"] == stored["id"]
+        and job["submission_id"] == stored["submission"]
+        and job["worker_id"] == stored["worker"]
+        and job["expires_at"] == stored["expires"]
+        and job["key_id"] == stored["key_id"] == sha256(worker_key)
+        and (image_id is None or job["image_id"] == image_id),
+        "Lease authority/runtime changed",
+    )
+    return envelope
+
+
+def finalize(c, envelope, diagnostics, instant, *, dispatcher_public=None, image_id=None):
     require(
         type(envelope) is dict and type(envelope.get("payload")) is dict, "Invalid result envelope"
     )
@@ -306,7 +357,9 @@ def finalize(c, envelope, diagnostics, instant):
             (result["job_id"], worker_id),
         ).fetchone()
         require(stored, "Unknown or consumed job")
-        job = json.loads(stored["envelope"])["payload"]
+        job = authenticated_job(
+            c, stored, worker["public_key"], instant, dispatcher_public, image_id
+        )["payload"]
         require(
             all(result[field] == job[field] for field in JOB_FIELDS if field != "kind"),
             "Result does not match exact dispatched job",
@@ -333,6 +386,10 @@ def finalize(c, envelope, diagnostics, instant):
             "UPDATE signed_jobs SET state=?,result_sha256=? WHERE id=?",
             (result["outcome"], sha256(canonical(result)), result["job_id"]),
         )
+        c.execute(
+            "INSERT INTO signed_receipts VALUES(?,?,?)",
+            (result["job_id"], canonical(envelope).decode("ascii"), instant),
+        )
         if result["outcome"] != "infrastructure_error":
             apply_result(
                 c,
@@ -356,12 +413,10 @@ def resume(c, worker_id, dispatcher_public, image_id, instant):
             (worker_id, instant),
         ).fetchone()
         require(stored, "No resumable lease")
-        envelope = json.loads(stored["envelope"])
-        job = open_signed(envelope, dispatcher_public, "job", instant)
-        require(
-            job["key_id"] == sha256(stored["public_key"]) and job["image_id"] == image_id,
-            "Lease authority/runtime changed",
+        envelope = authenticated_job(
+            c, stored, stored["public_key"], instant, dispatcher_public, image_id
         )
+        job = envelope["payload"]
         require(
             stored["submission_status"] == "pending"
             and stored["task_status"] == "pending"
