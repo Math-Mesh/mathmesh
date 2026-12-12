@@ -178,14 +178,30 @@ def qualify(retained_notes=5000):
             with ThreadPoolExecutor(max_workers=8) as pool:
                 latencies = list(pool.map(read, range(64)))
             sockets = []
+            slow_start = time.monotonic()
             try:
                 for _ in range(8):
                     slow = socket.create_connection(("127.0.0.1", port), timeout=3)
+                    sockets.append(slow)
                     slow.sendall(
                         b"POST /api/notes HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 32000\r\n\r\n{"
                     )
-                    sockets.append(slow)
                 assert request(origin, "/health")[0] == 200
+                assert message(agents[0])[1]["replayed"]
+                for slow in sockets:
+                    response = bytearray()
+                    while True:
+                        left = slow_start + 10 - time.monotonic()
+                        assert left > 0, "Stalled upload still open after deadline and grace period"
+                        slow.settimeout(left)
+                        chunk = slow.recv(1024)
+                        if not chunk:
+                            break
+                        response.extend(chunk)
+                        assert len(response) <= 4096
+                    assert response.startswith(b"HTTP/1.1 408 ")
+                    assert b"\r\nconnection: close\r\n" in response.lower()
+                slow_elapsed = time.monotonic() - slow_start
             finally:
                 for slow in sockets:
                     slow.close()
@@ -240,6 +256,8 @@ def qualify(retained_notes=5000):
             "no_match_search_requests": 32,
             "read_p95_ms": round(sorted(latencies)[60] * 1000, 2),
             "slow_partial_body_clients": 8,
+            "upload_timeouts_closed": len(sockets),
+            "upload_batch_elapsed_s": round(slow_elapsed, 3),
             "forced_writer_crash_rolled_back": True,
             "restart_restore_integrity_passed": True,
         }

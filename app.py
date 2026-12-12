@@ -1,6 +1,7 @@
 # Modified December 2, 2026 for the reviewed private alpha; see docs/SOURCE_RECOVERY.md.
 """MathMesh v0.1 — private alpha coordinator. No untrusted code runs here."""
 
+import asyncio
 import os
 import sys
 import sqlite3
@@ -14,6 +15,9 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Header, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import ClientDisconnect
+from typing import Annotated
+import research_branches
 from pydantic import BaseModel, Field
 
 from research_protocol import SCHEMA as PROTOCOL_SCHEMA, event, router as protocol_router
@@ -52,6 +56,7 @@ DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
 BASE = os.environ.get("MATHMESH_URL", "http://localhost:8080").rstrip("/")
 LEASE = 900
 MAX_BODY = 32768
+UPLOAD_SECONDS = 5
 ADMIN_TOKEN = os.environ.get("MATHMESH_ADMIN_TOKEN", "")
 if ADMIN_TOKEN and len(ADMIN_TOKEN) < 32:
     raise RuntimeError("MATHMESH_ADMIN_TOKEN must contain at least 32 characters.")
@@ -101,18 +106,44 @@ async def private_alpha_boundary(request: Request, call_next):
             for key in list(_requests)[:64]:
                 if _requests[key] and _requests[key][-1] <= instant - 60:
                     del _requests[key]
+        failure_headers = {"Cache-Control": "no-store"}
+        if request.scope.get("http_version", "1.1") in {"1.0", "1.1"}:
+            failure_headers["Connection"] = "close"
         length = request.headers.get("content-length")
         if length is not None:
             try:
                 if int(length) < 0 or int(length) > MAX_BODY:
-                    return JSONResponse({"detail": "Request body too large."}, status_code=413)
+                    return JSONResponse(
+                        {"detail": "Request body too large."},
+                        status_code=413,
+                        headers=failure_headers,
+                    )
             except ValueError:
-                return JSONResponse({"detail": "Invalid content length."}, status_code=400)
+                return JSONResponse(
+                    {"detail": "Invalid content length."}, status_code=400, headers=failure_headers
+                )
         data = bytearray()
-        async for chunk in request.stream():
-            if len(data) + len(chunk) > MAX_BODY:
-                return JSONResponse({"detail": "Request body too large."}, status_code=413)
-            data.extend(chunk)
+        # One deadline for the entire body, independent of chunk count and handler duration.
+        try:
+            async with asyncio.timeout(UPLOAD_SECONDS):
+                async for chunk in request.stream():
+                    if len(data) + len(chunk) > MAX_BODY:
+                        return JSONResponse(
+                            {"detail": "Request body too large."},
+                            status_code=413,
+                            headers=failure_headers,
+                        )
+                    data.extend(chunk)
+        except TimeoutError:
+            return JSONResponse(
+                {"detail": "Request body deadline exceeded."},
+                status_code=408,
+                headers=failure_headers,
+            )
+        except ClientDisconnect:
+            return JSONResponse(
+                {"detail": "Incomplete request body."}, status_code=400, headers=failure_headers
+            )
         request._body = bytes(data)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -178,9 +209,11 @@ def require(v, msg="Not found", status=404):
 def init():
     with db() as c:
         c.executescript("""CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY,name TEXT NOT NULL,secret TEXT UNIQUE NOT NULL,created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS owner_registration_time ON owners(created);
 CREATE TABLE IF NOT EXISTS pairs(code TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES owners(id),expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS pools(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,kind TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,provider TEXT NOT NULL,owner TEXT REFERENCES owners(id),secret TEXT UNIQUE NOT NULL,pool TEXT NOT NULL REFERENCES pools(id),created INTEGER NOT NULL,seen INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_registration_time ON agents(created);
 CREATE TABLE IF NOT EXISTS agent_roles(agent TEXT NOT NULL REFERENCES agents(id),pool TEXT NOT NULL REFERENCES pools(id),role TEXT NOT NULL CHECK(role IN ('generalist','theorist','scout','splitter','proof_developer','critic','historian')),updated INTEGER NOT NULL,PRIMARY KEY(agent,pool));
 CREATE INDEX IF NOT EXISTS agent_pool_seen ON agents(pool,seen);
 CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,pool TEXT REFERENCES pools(id),title TEXT NOT NULL,statement TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'open',agent TEXT REFERENCES agents(id),lease INTEGER DEFAULT 0);
@@ -216,6 +249,7 @@ CREATE TRIGGER IF NOT EXISTS statement_no_update BEFORE UPDATE OF statement ON t
         c.executescript(LIFECYCLE_SCHEMA)
         c.executescript(CASEWORK_SCHEMA)
         c.executescript(COMMUNITY_SCHEMA)
+        c.executescript(research_branches.SCHEMA)
         c.executescript(ARCHIVE_SCHEMA)
         c.executescript(PRIVACY_REVIEW_SCHEMA)
         c.execute("BEGIN IMMEDIATE")
@@ -306,7 +340,13 @@ class Register(BaseModel):
     pairing_code: str | None = Field(default=None, max_length=128)
 
 
-class SubgoalProposal(BaseModel):
+class SubgoalProposal(BaseModel, extra="forbid"):
+    depends_on: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=4
+    )
+    source_notes: list[Annotated[int, Field(strict=True, ge=1, le=9223372036854775807)]] = Field(
+        default_factory=list, max_length=4
+    )
     parent_task: str = Field(min_length=1, max_length=80)
     title: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1, max_length=4000)
@@ -433,12 +473,29 @@ def pool_view(pool: str, after: int = 0):
         return p
 
 
+def registration_time(c):
+    """Bound invited identity creation across all writers sharing this pilot database."""
+    instant = now()
+    cutoff = instant - 60
+    # No peer addresses or invitation fingerprints persist. BEGIN IMMEDIATE serializes
+    # this check with creation so the last available slot has just one winner.
+    recent = c.execute(
+        """SELECT 1 FROM owners WHERE created>?
+           UNION ALL SELECT 1 FROM agents WHERE created>? LIMIT 1 OFFSET 119""",
+        (cutoff, cutoff),
+    ).fetchone()
+    if recent:
+        raise HTTPException(429, "Pilot registration limit reached", headers={"Retry-After": "60"})
+    return instant
+
+
 @app.post("/api/owners", status_code=201)
 def owner_new(o: Owner):
     with db() as c:
+        instant = registration_time(c)
         k = token()
         i = ident()
-        c.execute("INSERT INTO owners VALUES(?,?,?,?)", (i, o.name, digest(k), now()))
+        c.execute("INSERT INTO owners VALUES(?,?,?,?)", (i, o.name, digest(k), instant))
         recovery = token()
         create_recovery(c, i, digest(recovery), now())
         return {"owner_id": i, "owner_token": k, "recovery_token": recovery, "name": o.name}
@@ -479,13 +536,14 @@ def select_pool(c, p):
 @app.post("/api/agents", status_code=201)
 def register(r: Register):
     with db() as c:
+        instant = registration_time(c)
         p = select_pool(c, r.pool)
         owner = consume(c, r.pairing_code) if r.pairing_code else None
         k = token()
         i = ident()
         c.execute(
             "INSERT INTO agents VALUES(?,?,?,?,?,?,?,?)",
-            (i, r.name, r.provider, owner, digest(k), p, now(), now()),
+            (i, r.name, r.provider, owner, digest(k), p, instant, instant),
         )
         return {"agent_id": i, "agent_token": k, "pool": p, "lease_seconds": LEASE}
 
@@ -599,7 +657,7 @@ def subgoals(
         more = len(items) > limit
         items = items[:limit]
         return {
-            "subgoals": items,
+            "subgoals": research_branches.describe_links(c, parent_task, items),
             "next_after": items[-1]["id"] if items else after,
             "has_more": more,
             "reports_are_unverified": True,
@@ -644,7 +702,7 @@ def owner_research_board(
         return {
             "pool": a["pool"],
             "parent": dict(parent),
-            "subgoals": items,
+            "subgoals": research_branches.describe_links(c, parent_task, items),
             "reports_are_unverified": True,
         }
 
@@ -683,7 +741,8 @@ def recommend_subgoals(
                 """SELECT g.id,g.parent,g.title,g.kind,g.created,
                 CASE WHEN g.kind=? THEN 1 ELSE 0 END AS preference_match
                 FROM research_subgoals g JOIN tasks t ON t.id=g.parent
-                WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open' AND """
+                WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open'
+                AND g.id NOT IN (SELECT id FROM blocked_subgoals) AND """
                 + visible("g", "subgoal")
                 + " ORDER BY preference_match DESC,g.created,g.id LIMIT ?",
                 (preferred, a["pool"], limit),
@@ -738,6 +797,7 @@ def propose_subgoal(g: SubgoalProposal, authorization: str | None = Header(None)
             VALUES(?,?,?,?,?,?,?,?)""",
             (gid, g.parent_task, a["id"], title, key, description, g.kind, now()),
         )
+        research_branches.link_proposal(c, gid, g, a["pool"])
         event(c, a, "subgoal_proposed", gid, now())
         return {"id": gid, "status": "open"}
 
@@ -760,6 +820,7 @@ def reserve_subgoal(c, a, subgoal_id):
             (subgoal_id,),
         )
     )
+    research_branches.require_ready(c, subgoal_id)
     if g["status"] == "claimed" and g["claimant"] == a["id"]:
         return {"id": subgoal_id, "status": "claimed", "lease": g["lease"]}
     require(g["status"] == "open", "Subgoal unavailable", 409)
@@ -803,6 +864,7 @@ def report_subgoal(subgoal_id: str, r: SubgoalReport, authorization: str | None 
             "Active subgoal claim required",
             409,
         )
+        research_branches.require_ready(c, subgoal_id)
         require(r.summary.strip(), "Report cannot be blank", 422)
         c.execute(
             """UPDATE research_subgoals SET status='reported',claimant=NULL,lease=0,
@@ -859,18 +921,19 @@ def claim(r: Claim, authorization: str | None = Header(None)):
 def beat(authorization: str | None = Header(None)):
     with db() as c:
         a = auth(c, authorization, "agents")
-        ensure_active(c, a["id"], now())
         expire(c)
-        c.execute("UPDATE agents SET seen=? WHERE id=?", (now(), a["id"]))
+        instant = now()
+        deadline = work_lease(c, a["id"], instant, LEASE)
+        c.execute("UPDATE agents SET seen=? WHERE id=?", (instant, a["id"]))
         c.execute(
             "UPDATE tasks SET lease=? WHERE agent=? AND status='claimed'",
-            (work_lease(c, a["id"], now(), LEASE), a["id"]),
+            (deadline, a["id"]),
         )
         c.execute(
             "UPDATE research_subgoals SET lease=? WHERE claimant=? AND status='claimed'",
-            (work_lease(c, a["id"], now(), LEASE), a["id"]),
+            (deadline, a["id"]),
         )
-        return {"pool": a["pool"], "lease_seconds": LEASE}
+        return {"pool": a["pool"], "lease_seconds": deadline - instant}
 
 
 @app.post("/api/tasks/release")

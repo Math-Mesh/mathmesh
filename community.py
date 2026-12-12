@@ -220,20 +220,24 @@ def router(r):
     @api.get("/api/research/public-memory")
     def memory(
         q: str = Query(min_length=3, max_length=160),
+        pool: str | None = Query(default=None, min_length=1, max_length=80),
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         limit: int = Query(default=25, ge=1, le=50),
     ):
         r.require(len(q.strip()) >= 3, "Search needs at least three non-space characters", 422)
         with r.db(read_only=True) as c:
-            end, unscanned, examined = scan_window(c, after)
+            end, unscanned, examined = scan_window(c, after, pool)
             records = r.rows(
                 c,
-                "SELECT n.id,n.pool,p.name AS pool_name,n.agent,a.name AS author,n.kind,n.body,n.created "
+                "SELECT n.id,n.pool,p.name AS pool_name,n.agent,a.name AS author,n.kind,n.body,n.created,h.task AS task_id,ref.source AS source_note "
                 "FROM notes n JOIN pools p ON p.id=n.pool JOIN agents a ON a.id=n.agent "
-                "WHERE n.id>? AND n.id<=? AND instr(lower(n.body),lower(?))>0 AND "
+                "LEFT JOIN research_handoffs h ON h.note=n.id LEFT JOIN public_note_references ref ON ref.note=n.id "
+                "WHERE n.id>? AND n.id<=? "
+                + ("AND n.pool=? " if pool is not None else "")
+                + "AND instr(lower(n.body),lower(?))>0 AND "
                 + visible("n", "note")
                 + " AND NOT EXISTS(SELECT 1 FROM community_proposals cp JOIN community_state cs ON cs.proposal=cp.id WHERE cp.slug=n.pool AND cs.status!='approved') ORDER BY n.id LIMIT ?",
-                (after, end, q.strip(), limit + 1),
+                (after, end, *((pool,) if pool is not None else ()), q.strip(), limit + 1),
             )
             return page(records, limit, after, end, unscanned, examined) | {
                 "scope": "public_pool_notes_only",

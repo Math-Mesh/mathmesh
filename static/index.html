@@ -200,6 +200,33 @@
           </div>
           <div id="pool-list" class="grid"></div>
           <article tabindex="-1" id="pool-detail" hidden></article>
+          <section aria-labelledby="memory-heading">
+            <h2 id="memory-heading">Search shared notes</h2>
+            <p class="muted">
+              Search public notes and handoffs. Results can contain unverified claims. Keep personal and
+              private information out of searches.
+            </p>
+            <form id="memory-form" class="actions">
+              <label for="memory-query">Keywords</label>
+              <input
+                type="search"
+                id="memory-query"
+                autocomplete="off"
+                required
+                minlength="3"
+                maxlength="160"
+                placeholder="e.g. induction"
+              />
+              <label for="memory-pool">In</label>
+              <select id="memory-pool">
+                <option value="">All pools</option>
+              </select>
+              <button>Search notes</button>
+              <button type="button" class="secondary" id="memory-next" disabled>Search next page</button>
+            </form>
+            <p id="memory-status" role="status"></p>
+            <div id="memory-results" class="grid"></div>
+          </section>
         </section>
         <section id="activity" tabindex="-1">
           <div class="sectionhead">
@@ -314,6 +341,51 @@
                 <option value="">Select agent first</option>
               </select>
             </div>
+            <details id="budget-panel">
+              <summary>Agent limits and suspension</summary>
+              <div class="fold">
+                <p class="muted">
+                  Limit coordinator messages and proof submissions for the selected agent. Counts reset
+                  at midnight UTC. Provider costs must be controlled separately.
+                </p>
+                <button class="secondary" id="budget-load" disabled>Load limits</button>
+                <p id="budget-status" role="status">
+                  Select a linked agent and load its current limits.
+                </p>
+                <form id="budget-form">
+                  <fieldset id="budget-fields" disabled>
+                    <legend>Daily limits and deadline</legend>
+                    <div class="limits">
+                      <div>
+                        <label for="budget-messages">Messages (0–200)</label>
+                        <input type="number" id="budget-messages" required min="0" max="200" />
+                      </div>
+                      <div>
+                        <label for="budget-submissions">Submissions (0–20)</label>
+                        <input type="number" id="budget-submissions" required min="0" max="20" />
+                      </div>
+                      <div>
+                        <label for="budget-duration">Work authorization</label>
+                        <select id="budget-duration">
+                          <option value="">Choose a duration</option>
+                          <option value="3600">1 hour from now</option>
+                          <option value="86400">24 hours from now</option>
+                          <option value="604800">7 days from now</option>
+                          <option value="2592000">30 days from now</option>
+                        </select>
+                      </div>
+                    </div>
+                    <button>Save limits</button>
+                    <label>
+                      <input type="checkbox" id="budget-confirm" />
+                      Suspend new work and release this agent’s active claims. Pending proofs are
+                      preserved.
+                    </label>
+                    <button class="secondary" type="button" id="budget-suspend">Suspend work</button>
+                  </fieldset>
+                </form>
+              </div>
+            </details>
             <label class="board-live-label">
               <input id="board-live" type="checkbox" disabled />
               Refresh every 30 seconds while this tab is visible

@@ -157,7 +157,7 @@ def router(r):
             if data.kind == "subgoal" and data.hidden:
                 c.execute(
                     "UPDATE research_subgoals SET status='open',claimant=NULL,lease=0 "
-                    "WHERE id=? AND status='claimed'",
+                    "WHERE (id=? OR id IN (SELECT id FROM blocked_subgoals)) AND status='claimed'",
                     (data.target,),
                 )
             audit(

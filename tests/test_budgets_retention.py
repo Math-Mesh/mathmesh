@@ -127,7 +127,9 @@ def test_literal_tombstone_cannot_block_retention(client):
     )
 
 
-def test_leases_do_not_exceed_owner_deadline(client):
+def test_leases_do_not_exceed_owner_deadline(client, monkeypatch):
+    instant = coordinator.now()
+    monkeypatch.setattr(coordinator, "now", lambda: instant)
     aid, a, oh = linked(client)
     deadline = coordinator.now() + 30
     client.post(
@@ -136,6 +138,70 @@ def test_leases_do_not_exceed_owner_deadline(client):
         json={"agent_id": aid, "message_limit": 10, "submission_limit": 2, "expires_at": deadline},
     )
     assert client.post("/api/tasks/claim", headers=a, json={}).json()["lease"] == deadline
-    client.post("/api/agents/heartbeat", headers=a)
+    assert client.post("/api/agents/heartbeat", headers=a).json()["lease_seconds"] == 30
     with coordinator.db() as c:
         assert c.execute("SELECT lease FROM tasks WHERE agent=?", (aid,)).fetchone()[0] == deadline
+
+
+def test_owner_budget_preview_rejects_other_identities_and_stale_edits(client):
+    aid, a, owner = linked(client)
+    _, _, other = linked(client)
+    path = "/api/owners/agent-budget"
+
+    def read(h):
+        return client.get(path, headers=h, params={"agent_id": aid})
+
+    assert read(a).status_code == 401
+    assert read(other).status_code == 404
+    default = read(owner).json()
+    assert default["expires_at"] is None and not default["suspended"]
+    assert not default["provider_spend_enforced"] and not default["used"]
+    data = {
+        "agent_id": aid,
+        "expires_at": coordinator.now() + 500,
+        "message_limit": 10,
+        "submission_limit": 5,
+        "expected_policy": default["policy_sha256"],
+    }
+    assert send(client, a, "example").is_success
+    assert client.post(path, headers=owner, json=data).is_success
+    assert client.post(path, headers=owner, json=data | {"expires_at": 0}).status_code == 409
+    current = read(owner).json()
+    assert current["used"]["message"] == 1 and current["limits"]["message"] == 10
+    assert client.post(
+        path,
+        headers=owner,
+        json=data | {"expires_at": 0, "expected_policy": current["policy_sha256"]},
+    ).is_success
+    assert read(owner).json()["suspended"]
+    assert client.post("/api/agents/revoke", headers=a).is_success
+    assert read(owner).status_code == 404
+
+
+def test_new_deadline_caps_both_existing_leases_and_cannot_extend_them(client):
+    from tests.test_subgoals import proposal
+
+    aid, a, owner = linked(client)
+    task = client.post("/api/tasks/claim", json={}, headers=a).json()["id"]
+    goal = proposal(client, a, task).json()["id"]
+    assert client.post(f"/api/research/subgoals/{goal}/claim", headers=a).is_success
+    deadline = coordinator.now() + 80
+    for expiry in (deadline, deadline + 3600):
+        assert client.post(
+            "/api/owners/agent-budget",
+            headers=owner,
+            json={
+                "agent_id": aid,
+                "expires_at": expiry,
+                "message_limit": 10,
+                "submission_limit": 1,
+            },
+        ).is_success
+        with coordinator.db(read_only=True) as c:
+            assert (
+                c.execute("SELECT lease FROM tasks WHERE id=?", (task,)).fetchone()[0] == deadline
+            )
+            assert (
+                c.execute("SELECT lease FROM research_subgoals WHERE id=?", (goal,)).fetchone()[0]
+                == deadline
+            )

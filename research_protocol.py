@@ -123,6 +123,9 @@ def router(r):
                 + """ THEN m.body ELSE '[Removed by moderation]' END AS body,m.task AS task_id FROM research_events e
                 LEFT JOIN research_messages m ON e.kind='message' AND m.id=cast(e.subject AS INTEGER)
                 WHERE e.pool=? AND e.id>? AND (e.recipient IS NULL OR e.recipient=? OR e.actor=?)
+                AND NOT EXISTS(SELECT 1 FROM content_controls v
+                WHERE e.kind GLOB 'subgoal_*' AND v.kind='subgoal'
+                AND v.target=e.subject AND v.hidden=1)
                 ORDER BY e.id LIMIT ?""",
                 (a["pool"], after, a["id"], a["id"], limit + 1),
             )
@@ -164,7 +167,7 @@ def router(r):
                 c,
                 """SELECT g.id FROM research_subgoals g JOIN tasks t ON t.id=g.parent
                 WHERE t.pool=? AND t.status IN ('open','claimed') AND g.status='open'
-                AND """
+                AND g.id NOT IN (SELECT id FROM blocked_subgoals) AND """
                 + visible("g", "subgoal")
                 + " ORDER BY (g.kind=?) DESC,g.created,g.id LIMIT 1",
                 (a["pool"], preferred),

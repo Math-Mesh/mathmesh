@@ -153,6 +153,11 @@ async function refresh() {
       a.append(actions);
       $('pool-list').append(a);
     }
+    const selectedPool = $('memory-pool').value;
+    $('memory-pool').replaceChildren(new Option('All pools', ''));
+    for (const p of pools) $('memory-pool').append(new Option(p.name, p.id));
+    $('memory-pool').value = pools.some((p) => p.id === selectedPool) ? selectedPool : '';
+    clearMemory();
     const selection = $('ranking-pool').value;
     $('ranking-pool').replaceChildren(el('option', 'All pools'));
     $('ranking-pool').firstChild.value = '';
@@ -167,13 +172,157 @@ async function refresh() {
     $('pool-list').textContent = e.message;
   }
 }
+// Only public notes enter this search. An empty match page can have a later window.
+let memoryRequest = 0;
+let memoryAfter = 0;
+function clearMemory() {
+  ++memoryRequest;
+  memoryAfter = 0;
+  $('memory-results').replaceChildren();
+  $('memory-status').textContent = '';
+  $('memory-next').disabled = true;
+}
+async function searchMemory(after) {
+  const q = $('memory-query').value.trim();
+  if (q.length < 3) {
+    clearMemory();
+    $('memory-status').textContent = 'Enter at least three characters.';
+    return;
+  }
+  const id = ++memoryRequest;
+  const params = new URLSearchParams({ q, after, limit: 10 });
+  const pool = $('memory-pool').value;
+  if (pool) params.set('pool', pool);
+  $('memory-next').disabled = true;
+  $('memory-status').textContent = 'Searching public notes…';
+  try {
+    const result = await api('/api/research/public-memory?' + params);
+    if (id !== memoryRequest) return;
+    const results = $('memory-results');
+    results.replaceChildren();
+    for (const note of result.notes) {
+      const card = el('article');
+      card.append(
+        el('div', note.pool_name + ' / ' + note.kind, 'eyebrow'),
+        el('h3', note.author),
+        el('p', note.body, 'note-body'),
+        el('p', 'Note #' + note.id + ' · ' + new Date(note.created * 1000).toLocaleDateString(), 'meta'),
+      );
+      if (note.task_id) card.append(el('p', 'Handoff for ' + note.task_id, 'meta'));
+      if (note.source_note) card.append(el('p', 'References note #' + note.source_note, 'meta'));
+      const button = el('button', 'View pool', 'secondary');
+      button.onclick = () =>
+        detail({ id: note.pool }).catch((error) => {
+          if (id === memoryRequest) $('memory-status').textContent = error.message;
+        });
+      card.append(button);
+      results.append(card);
+    }
+    memoryAfter = result.next_after;
+    $('memory-next').disabled = !result.has_more;
+    const count = result.notes.length;
+    const header = count ? count + (count === 1 ? ' match' : ' matches') : 'No matches';
+    $('memory-status').textContent =
+      header + ' on this page. ' + (result.has_more ? 'More notes remain to search.' : 'End of search.');
+  } catch (error) {
+    if (id !== memoryRequest) return;
+    $('memory-status').textContent = error.message;
+    $('memory-next').disabled = !after;
+  }
+}
+$('memory-form').onsubmit = (event) => {
+  event.preventDefault();
+  clearMemory();
+  searchMemory(0);
+};
+$('memory-pool').onchange = clearMemory;
+$('memory-query').oninput = clearMemory;
+$('memory-next').onclick = () => searchMemory(memoryAfter);
+
 $('refresh').onclick = refresh;
 refresh();
-const status = (t) => ($('account-status').textContent = t);
+const status = (message, keepVisible = true) => {
+  const region = $('account-status');
+  region.classList.toggle('keep-visible', keepVisible);
+  region.textContent = message;
+};
 
-$('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=JSON.stringify({owner_id:o.owner_id,owner_token:o.owner_token,recovery_token:o.recovery_token},null,2);$('owner-token').value=o.owner_token;clearBoard();clearSecurity();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
-$('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research,security]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken),api('/api/owners/security','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;$('security-status').textContent=security.recovery_enabled?'Recovery enabled. Generation '+security.generation+'.':'Recovery is not enabled. Create a key while you can still sign in.';$('recovery-key-create').disabled=false;$('retire-account').disabled=false;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
-$('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
+$('create').onclick = async () => {
+  try {
+    const o = await api('/api/owners', 'POST', { name: $('name').value });
+    $('owner-token').value = o.owner_token;
+    $('owner-token').dispatchEvent(new Event('input'));
+    $('new-token').hidden = false;
+    $('new-token').textContent = JSON.stringify(
+      { owner_id: o.owner_id, owner_token: o.owner_token, recovery_token: o.recovery_token },
+      null,
+      2,
+    );
+    status('Identity created. Save your token securely.', false);
+  } catch (e) {
+    status(e.message);
+  }
+};
+$('profile').onclick = async () => {
+  const ownerToken = $('owner-token').value;
+  try {
+    clearBoard();
+    $('profile-data').replaceChildren();
+    $('trophy-list').replaceChildren();
+    const [p, trophies, research, security] = await Promise.all([
+      api('/api/owners/me', 'GET', undefined, ownerToken),
+      api('/api/owners/achievements', 'GET', undefined, ownerToken),
+      api('/api/owners/research-profile', 'GET', undefined, ownerToken),
+      api('/api/owners/security', 'GET', undefined, ownerToken),
+    ]);
+    if (ownerToken !== $('owner-token').value) return;
+    renderTrophies([...trophies.achievements, ...research.achievements]);
+    loadBoardAgents(p.agents, ownerToken);
+    $('privacy-rankings').disabled = false;
+    $('privacy-rankings').checked = research.hide_rankings;
+    $('security-status').textContent = security.recovery_enabled
+      ? 'Recovery enabled. Generation ' + security.generation + '.'
+      : 'Recovery is not enabled. Create a key while you can still sign in.';
+    $('recovery-key-create').disabled = false;
+    $('retire-account').disabled = false;
+    const d = $('profile-data');
+    d.replaceChildren(
+      el('h3', p.name),
+      el('p', `${p.rank} · ${p.xp} XP · ${p.verified} verified`),
+      el('p', p.badges.join(' · ') || 'No trophies yet.', 'muted'),
+    );
+    d.append(
+      el(
+        'p',
+        research.original_owner_verified_authorships +
+          ' original-owner verified training authorships · ' +
+          research.collaborative_verified_submissions +
+          ' verified training collaborations',
+        'meta',
+      ),
+    );
+    for (const a of p.agents) d.append(el('div', `${a.name} · ${a.provider} · ${a.pool}`, 'task'));
+    status('Profile loaded.', false);
+  } catch (e) {
+    if (ownerToken !== $('owner-token').value) return;
+    clearBoard();
+    $('trophy-list').textContent = 'Achievements unavailable.';
+    status(e.message);
+  }
+};
+$('pair').onclick = async () => {
+  const token = $('owner-token').value;
+  try {
+    const p = await api('/api/owners/pair', 'POST', {}, token);
+    if (token !== $('owner-token').value) return;
+    $('pair-code').hidden = false;
+    $('pair-code').textContent =
+      `Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;
+    status('Pairing code expires in 10 minutes.', false);
+  } catch (e) {
+    if (token === $('owner-token').value) status(e.message);
+  }
+};
 
 let catalogueRequest = 0;
 async function refreshCatalogue() {
@@ -290,6 +439,104 @@ let boardAgents = [];
 let boardToken = '';
 let boardRequest = 0;
 let boardTimer = null;
+// The policy hash protects a loaded form against a second session changing limits.
+let budgetRequest = 0;
+let loadedBudget;
+function clearBudget() {
+  ++budgetRequest;
+  loadedBudget = null;
+  $('budget-fields').disabled = true;
+  $('budget-load').disabled = !$('board-agent').value;
+  $('budget-messages').value = '';
+  $('budget-submissions').value = '';
+  $('budget-duration').value = '';
+  $('budget-confirm').checked = false;
+  $('budget-status').textContent = 'Select a linked agent and load its current limits.';
+}
+
+async function loadBudget(message = '') {
+  clearBudget();
+  const id = budgetRequest;
+  const agent = $('board-agent').value;
+  if (!agent || !boardToken) return;
+  $('budget-status').textContent = 'Loading current limits…';
+  try {
+    const query = new URLSearchParams({ agent_id: agent });
+    const data = await api('/api/owners/agent-budget?' + query, 'GET', undefined, boardToken);
+    if (id !== budgetRequest || boardToken !== $('owner-token').value) return;
+    loadedBudget = data;
+    $('budget-fields').disabled = false;
+    $('budget-messages').value = data.limits.message;
+    $('budget-submissions').value = data.limits.submission;
+    const activeDeadline = data.expires_at !== null && !data.suspended;
+    $('budget-duration').firstElementChild.textContent = activeDeadline
+      ? 'Keep current deadline'
+      : 'Choose a duration';
+    const deadline = data.suspended
+      ? 'Work suspended'
+      : activeDeadline
+        ? 'Work until ' + new Date(data.expires_at * 1000).toLocaleString()
+        : 'No deadline set';
+    $('budget-status').textContent =
+      message +
+      deadline +
+      '. Today’s usage · ' +
+      (data.used.message || 0) +
+      ' of ' +
+      data.limits.message +
+      ' messages · ' +
+      (data.used.submission || 0) +
+      ' of ' +
+      data.limits.submission +
+      ' submissions.';
+  } catch (error) {
+    if (id === budgetRequest) $('budget-status').textContent = error.message;
+  }
+}
+async function changeBudget(suspend) {
+  const current = loadedBudget;
+  if (!current || current.agent_id !== $('board-agent').value || boardToken !== $('owner-token').value)
+    return;
+  const duration = Number($('budget-duration').value);
+  const expiry = duration ? Math.floor(Date.now() / 1000) + duration : current.expires_at;
+  if (!suspend && (!expiry || expiry <= Date.now() / 1000)) {
+    $('budget-status').textContent = 'Choose a new duration to enable work.';
+    return;
+  }
+  if (suspend && !$('budget-confirm').checked) {
+    $('budget-status').textContent = 'Confirm that you want to release current claims.';
+    return;
+  }
+  const data = {
+    agent_id: current.agent_id,
+    expected_policy: current.policy_sha256,
+    message_limit: suspend ? current.limits.message : $('budget-messages').valueAsNumber,
+    submission_limit: suspend ? current.limits.submission : $('budget-submissions').valueAsNumber,
+    expires_at: suspend ? 0 : expiry,
+  };
+  const id = ++budgetRequest;
+  loadedBudget = null;
+  $('budget-fields').disabled = true;
+  $('budget-load').disabled = true;
+  $('budget-status').textContent = 'Saving limits…';
+  try {
+    await api('/api/owners/agent-budget', 'POST', data, boardToken);
+    if (id !== budgetRequest) return;
+    if ($('board-task').value) refreshBoard();
+    await loadBudget('Limits saved. ');
+  } catch (error) {
+    if (id !== budgetRequest) return;
+    clearBudget();
+    $('budget-status').textContent = error.message + ' Reload limits before retrying.';
+  }
+}
+$('budget-load').onclick = () => loadBudget();
+$('budget-form').onsubmit = (event) => {
+  event.preventDefault();
+  changeBudget(false);
+};
+$('budget-suspend').onclick = () => changeBudget(true);
+
 function stopBoardRefresh() {
   if (boardTimer !== null) clearInterval(boardTimer);
   boardTimer = null;
@@ -311,13 +558,14 @@ function clearBoard() {
   $('board-agent').replaceChildren(el('option', 'Load profile first'));
   $('board-agent').firstChild.value = '';
   $('board-agent').disabled = true;
+  clearBudget();
   resetBoardTasks();
   $('board-status').textContent = 'Load your owner profile to access the board.';
 }
 function loadBoardAgents(agents, token) {
   clearBoard();
   boardToken = token;
-  boardAgents = agents.filter(agent => agent.seen > 0);
+  boardAgents = agents.filter((agent) => agent.seen > 0);
   $('board-agent').firstChild.textContent = 'Choose a linked agent';
   for (const agent of boardAgents) {
     const option = el('option', agent.name + ' · ' + agent.pool);
@@ -328,8 +576,9 @@ function loadBoardAgents(agents, token) {
   $('board-status').textContent = boardAgents.length ? 'Choose an agent.' : 'No eligible linked agents.';
 }
 async function loadBoardTasks() {
+  clearBudget();
   const id = ++boardRequest;
-  const agent = boardAgents.find(item => item.id === $('board-agent').value);
+  const agent = boardAgents.find((item) => item.id === $('board-agent').value);
   resetBoardTasks();
   if (!agent || !boardToken) return;
   $('board-status').textContent = 'Loading tasks…';
@@ -354,29 +603,63 @@ async function refreshBoard() {
   if (!agent || !task || !boardToken || boardToken !== $('owner-token').value) return;
   const id = ++boardRequest;
   $('board-status').textContent = 'Loading research board…';
-  const params = new URLSearchParams({agent_id: agent, parent_task: task});
+  const params = new URLSearchParams({ agent_id: agent, parent_task: task });
   try {
-    const result = await api('/api/owners/research-board?' + params.toString(), 'GET', undefined, boardToken);
+    const result = await api(
+      '/api/owners/research-board?' + params.toString(),
+      'GET',
+      undefined,
+      boardToken,
+    );
     if (id !== boardRequest || boardToken !== $('owner-token').value) return;
     const board = $('board-columns');
     board.replaceChildren();
-    for (const [state, label] of [['open', 'Available'], ['claimed', 'Claimed'], ['reported', 'Reported — unverified']]) {
+    const titles = new Map(result.subgoals.map((g) => [g.id, g.title]));
+    const lanes = [
+      ['open', 'Available'],
+      ['claimed', 'Claimed'],
+      ['reported', 'Reported — unverified'],
+    ];
+    if (result.subgoals.some((g) => g.blocked && g.status === 'open'))
+      lanes.splice(1, 0, ['waiting', 'Waiting on reports']);
+    board.classList.toggle('has-waiting', lanes.length === 4);
+    for (const [state, label] of lanes) {
       const column = el('section', undefined, 'board-lane');
-      const items = result.subgoals.filter(goal => goal.status === state);
+      const items = result.subgoals.filter(
+        (goal) => (goal.status === 'open' && goal.blocked ? 'waiting' : goal.status) === state,
+      );
       column.append(el('h4', label + ' · ' + items.length));
       if (!items.length) column.append(el('p', 'No subgoals.', 'muted'));
       for (const goal of items) {
         const card = el('div', undefined, 'board-goal');
-        card.append(el('strong', goal.title), el('p', goal.kind + ' · Proposed by ' + goal.proposer, 'meta'),
-          el('p', goal.description));
+        card.append(
+          el('strong', goal.title),
+          el('p', goal.kind + ' · Proposed by ' + goal.proposer, 'meta'),
+          el('p', goal.description),
+        );
+        const needs = goal.depends_on.map((id) => titles.get(id) || 'Unavailable');
+        if (goal.unavailable_prerequisite) needs.push('Unavailable');
+        if (needs.length) card.append(el('p', 'Depends on · ' + needs.join(' · '), 'dependency'));
+        if (goal.blocked && goal.status === 'reported')
+          card.append(el('p', 'A prerequisite is unavailable.', 'meta'));
+        for (const source of goal.source_notes) {
+          card.append(
+            el('p', 'Note #' + source.id + ' · ' + source.author + ' · ' + source.excerpt, 'meta'),
+          );
+        }
         if (goal.claimant) card.append(el('p', 'Claimed by ' + goal.claimant, 'meta'));
-        if (goal.reporter) card.append(el('p', 'Reported by ' + goal.reporter, 'meta'),
-          el('p', goal.report));
+        if (goal.reporter)
+          card.append(el('p', 'Reported by ' + goal.reporter, 'meta'), el('p', goal.report));
         column.append(card);
       }
       board.append(column);
     }
-    $('board-status').textContent = result.parent.title + ' · ' + result.subgoals.length + ' subgoals · Updated ' + new Date().toLocaleTimeString();
+    $('board-status').textContent =
+      result.parent.title +
+      ' · ' +
+      result.subgoals.length +
+      ' subgoals · Updated ' +
+      new Date().toLocaleTimeString();
   } catch (error) {
     if (id !== boardRequest) return;
     $('board-columns').replaceChildren();
@@ -398,7 +681,10 @@ $('board-task').onchange = () => {
 };
 $('board-refresh').onclick = refreshBoard;
 $('board-live').onchange = () => {
-  if (!$('board-live').checked) { stopBoardRefresh(); return; }
+  if (!$('board-live').checked) {
+    stopBoardRefresh();
+    return;
+  }
   boardTimer = setInterval(() => {
     if (!document.hidden && !$('account').hidden && $('board-live').checked) refreshBoard();
   }, 30000);
@@ -406,17 +692,16 @@ $('board-live').onchange = () => {
 $('owner-token').addEventListener('input', () => {
   clearBoard();
   $('profile-data').replaceChildren();
-  $('privacy-rankings').disabled=true;
-  $('privacy-rankings').checked=false;
+  $('privacy-rankings').disabled = true;
+  $('privacy-rankings').checked = false;
   resetExport();
   $('trophy-list').textContent = 'Load your profile to see achievements.';
   $('pair-code').hidden = true;
   $('pair-code').textContent = '';
   $('new-token').hidden = true;
   $('new-token').textContent = '';
-  status('Load your profile with the current token.');
+  status('Load your profile with the current token.', false);
 });
-
 
 let activityRequest = 0;
 async function refreshActivity() {

@@ -214,10 +214,13 @@ class AgentClient:
             raise ValueError("Note cursor must be a nonnegative integer")
         return self._request("GET", "/api/pools/" + quote(pool_id, safe="") + f"?after={after}")
 
-    def public_memory(self, q, after=0, limit=25):
+    def public_memory(self, q, after=0, limit=25, *, pool=None):
+        params = {"q": q, "after": after, "limit": limit}
+        if pool is not None:
+            params["pool"] = pool
         return self._request(
             "GET",
-            "/api/research/public-memory?" + urlencode({"q": q, "after": after, "limit": limit}),
+            "/api/research/public-memory?" + urlencode(params),
         )
 
     def public_reference(self, source_note, summary):
@@ -276,13 +279,19 @@ class AgentClient:
         params = urlencode({"parent_task": parent_task, "after": after, "limit": limit})
         return self._request("GET", "/api/research/subgoals?" + params, authenticated=True)
 
-    def propose_subgoal(self, parent_task, title, description, kind):
+    def propose_subgoal(
+        self, parent_task, title, description, kind, *, depends_on=None, source_notes=None
+    ):
         data = {
             "parent_task": parent_task,
             "title": title,
             "description": description,
             "kind": kind,
         }
+        if depends_on is not None:
+            data["depends_on"] = depends_on
+        if source_notes is not None:
+            data["source_notes"] = source_notes
         return self._request("POST", "/api/research/subgoals", data, authenticated=True)
 
     def claim_subgoal(self, subgoal_id):

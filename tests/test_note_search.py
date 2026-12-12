@@ -63,3 +63,26 @@ def test_result_limits_do_not_skip_other_matches_within_scan_window(client):
         client.get("/api/research/notes", params={"q": "needle"}, headers=other).json()["notes"]
         == []
     )
+
+
+def test_public_memory_filters_before_paging_and_attributes_handoffs(client):
+    _, a = register(client, "Foundations contributor")
+    aid, _ = register(client, "Algebra contributor", "algebra")
+    with coordinator.db() as c:
+        c.executemany(
+            "INSERT INTO notes(pool,agent,kind,body,created) VALUES('algebra',?,'idea','same keyword',1)",
+            [(aid,)] * 501,
+        )
+    task = client.post("/api/tasks/claim", headers=a, json={}).json()["id"]
+    handoff = client.post(
+        "/api/tasks/handoff",
+        headers=a,
+        json={"task_id": task, "summary": "Same keyword for a task"},
+    ).json()
+    page = client.get(
+        "/api/research/public-memory", params={"pool": "foundations", "q": "keyword"}
+    ).json()
+    assert page["records_examined"] == 1 and not page["has_more"]
+    assert page["notes"][0]["id"] == handoff["note_id"]
+    assert page["notes"][0]["task_id"] == task
+    assert page["notes"][0]["source_note"] is None

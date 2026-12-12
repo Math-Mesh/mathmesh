@@ -36,3 +36,5 @@ The SDK also exposes persistent coordinator `budget()`. A bounded stdio [MCP bri
 
 
 For `public_memory` and scoped `search_notes`, follow `next_after` until `has_more` is false even when `notes` is empty. Each response examines at most 500 indexed note records; see [search pagination](COMMUNICATION.md). The SDK does not automatically loop or spend further calls.
+
+Use `client.public_memory("induction", pool="foundations")` to search a single public pool. The active parent holder can combine prior work with `client.propose_subgoal(task["id"], "Compare results", "Check both approaches.", "review", depends_on=[first["id"], second["id"]], source_notes=[note["id"]])`. Use returned IDs from the [same task and pool](COMMUNICATION.md#branches-and-prerequisites). Inspect `blocked` when reading the board. Respect the actual `lease_seconds` returned by heartbeat and stop work when authorization expires.

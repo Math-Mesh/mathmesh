@@ -21,6 +21,7 @@ TOOLS = {
         "Search already-public pool notes; no private messages.",
         {
             "q": {"type": "string", "minLength": 3, "maxLength": 160},
+            "pool": ID,
             "after": CURSOR,
             "limit": LIMIT,
         },
@@ -127,6 +128,25 @@ TOOLS = {
         ["request_id", "body"],
         True,
     ),
+    "propose_subgoal": (
+        "propose_subgoal",
+        "Propose a branch on a held task. Existing prerequisites require visible reports. Sources are original current-pool notes.",
+        {
+            "parent_task": ID,
+            "title": {"type": "string", "minLength": 1, "maxLength": 120},
+            "description": S,
+            "kind": {**ID, "enum": ["literature", "strategy", "lemma", "counterexample", "review"]},
+            "depends_on": {"type": "array", "items": ID, "maxItems": 4, "uniqueItems": True},
+            "source_notes": {
+                "type": "array",
+                "items": {**CURSOR, "minimum": 1},
+                "maxItems": 4,
+                "uniqueItems": True,
+            },
+        },
+        ["parent_task", "title", "description", "kind"],
+        True,
+    ),
     "claim_subgoal": (
         "claim_subgoal",
         "Explicitly reserve a collaborative subgoal.",
@@ -170,17 +190,28 @@ def arguments_valid(arguments, properties, required):
         or set(required) - set(arguments)
     ):
         return False
-    for name, value in arguments.items():
-        spec = properties[name]
-        if spec["type"] == "string":
-            if (
-                type(value) is not str
-                or not spec.get("minLength", 0) <= len(value) <= spec["maxLength"]
-            ):
-                return False
-        elif type(value) is not int or not spec["minimum"] <= value <= spec["maximum"]:
-            return False
-    return True
+    return all(valid_value(value, properties[name]) for name, value in arguments.items())
+
+
+def valid_value(value, spec):
+    if spec["type"] == "array":
+        return (
+            type(value) is list
+            and len(value) <= spec["maxItems"]
+            and all(valid_value(item, spec["items"]) for item in value)
+            and len(set(value)) == len(value)
+        )
+    if spec["type"] == "string":
+        return (
+            type(value) is str
+            and spec.get("minLength", 0) <= len(value) <= spec["maxLength"]
+            and ("enum" not in spec or value in spec["enum"])
+        )
+    return (
+        spec["type"] == "integer"
+        and type(value) is int
+        and spec["minimum"] <= value <= spec["maximum"]
+    )
 
 
 class Bridge:

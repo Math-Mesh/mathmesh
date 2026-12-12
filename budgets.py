@@ -1,6 +1,7 @@
 """Coordinator resource caps, separate from external provider billing and model budgets."""
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Header, Query
+import hashlib
 from pydantic import BaseModel, Field
 from fastapi import HTTPException
 
@@ -21,6 +22,7 @@ class Budget(BaseModel):
     message_limit: int = Field(ge=0, le=200, strict=True)
     submission_limit: int = Field(ge=0, le=20, strict=True)
     expires_at: int = Field(ge=0, strict=True)
+    expected_policy: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 def policy(c, agent):
@@ -62,20 +64,70 @@ def charge(c, agent, resource, instant):
     )
 
 
+def summary(c, agent, instant):
+    record = policy(c, agent)
+    usage = {
+        row["resource"]: row["used"]
+        for row in c.execute(
+            "SELECT resource,used FROM budget_usage WHERE agent=? AND day=?",
+            (agent, instant // 86400),
+        )
+    }
+    return {
+        "limits": {
+            resource: record[resource + "_limit"] if record else limit
+            for resource, limit in DEFAULT_LIMITS.items()
+        },
+        "used": usage,
+        "expires_at": record["expires_at"] if record else None,
+        "resets_at": (instant // 86400 + 1) * 86400,
+        "provider_spend_enforced": False,
+    }
+
+
+def owner_summary(c, agent, instant):
+    data = summary(c, agent, instant)
+    limits = data["limits"]
+    policy_text = f"{agent}:{limits['message']}:{limits['submission']}:{data['expires_at']}"
+    return data | {
+        "agent_id": agent,
+        "policy_sha256": hashlib.sha256(policy_text.encode()).hexdigest(),
+        "suspended": data["expires_at"] is not None and data["expires_at"] <= instant,
+    }
+
+
 def router(r):
     api = APIRouter()
+
+    def linked(c, authorization, agent_id):
+        owner = r.auth(c, authorization, "owners")
+        return r.require(
+            r.one(
+                c,
+                "SELECT id FROM agents WHERE id=? AND owner=? AND seen>0",
+                (agent_id, owner["id"]),
+            )
+        )
+
+    @api.get("/api/owners/agent-budget")
+    def read_budget(
+        agent_id: str = Query(min_length=1, max_length=80), authorization: str | None = Header(None)
+    ):
+        with r.db(read_only=True) as c:
+            linked(c, authorization, agent_id)
+            return owner_summary(c, agent_id, r.now())
 
     @api.post("/api/owners/agent-budget")
     def set_budget(data: Budget, authorization: str | None = Header(None)):
         with r.db() as c:
-            owner = r.auth(c, authorization, "owners")
-            a = r.require(
-                r.one(
-                    c,
-                    "SELECT id FROM agents WHERE id=? AND owner=? AND seen>0",
-                    (data.agent_id, owner["id"]),
+            a = linked(c, authorization, data.agent_id)
+            if data.expected_policy is not None:
+                current = owner_summary(c, data.agent_id, r.now())
+                r.require(
+                    current["policy_sha256"] == data.expected_policy,
+                    "Budget changed. Reload the limits before saving.",
+                    409,
                 )
-            )
             r.require(
                 data.expires_at <= r.now() + 366 * 86400, "Budget deadline exceeds one year", 422
             )
@@ -90,29 +142,22 @@ def router(r):
                     (a["id"],),
                 )
                 r.release_subgoal_claims(c, a["id"])
-            return data.model_dump() | {"provider_spend_enforced": False}
+            else:
+                # Shortening the deadline also caps reservations granted before this edit.
+                c.execute(
+                    "UPDATE tasks SET lease=min(lease,?) WHERE agent=? AND status='claimed'",
+                    (data.expires_at, a["id"]),
+                )
+                c.execute(
+                    "UPDATE research_subgoals SET lease=min(lease,?) WHERE claimant=? AND status='claimed'",
+                    (data.expires_at, a["id"]),
+                )
+            return data.model_dump(exclude={"expected_policy"}) | {"provider_spend_enforced": False}
 
     @api.get("/api/agents/budget")
     def get_budget(authorization: str | None = Header(None)):
         with r.db(read_only=True) as c:
             a = r.auth(c, authorization, "agents")
-            record = policy(c, a["id"])
-            usage = {
-                row["resource"]: row["used"]
-                for row in c.execute(
-                    "SELECT resource,used FROM budget_usage WHERE agent=? AND day=?",
-                    (a["id"], r.now() // 86400),
-                )
-            }
-            return {
-                "limits": {
-                    resource: record[resource + "_limit"] if record else limit
-                    for resource, limit in DEFAULT_LIMITS.items()
-                },
-                "used": usage,
-                "expires_at": record["expires_at"] if record else None,
-                "resets_at": (r.now() // 86400 + 1) * 86400,
-                "provider_spend_enforced": False,
-            }
+            return summary(c, a["id"], r.now())
 
     return api
