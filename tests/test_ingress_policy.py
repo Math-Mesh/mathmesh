@@ -164,6 +164,7 @@ def test_invalid_or_duplicate_headers_fail_before_any_body_or_authorization(stri
         [(b"host", b"")],
         [(b"host", HOST + b":")],
         [(b"host", b"sub.pilot.example")],
+        [(b"host", b"pilot.example.other.example")],
         [(b"host", HOST + b".")],
         [(b"host", HOST + b":8443")],
         [(b"host", HOST + b"\xff")],
@@ -184,6 +185,7 @@ def test_invalid_or_duplicate_headers_fail_before_any_body_or_authorization(stri
         ORIGIN + b"\r",
         ORIGIN + b" ",
         b"https://other.example",
+        b"https://pilot.example.other.example",
         ORIGIN + b" " + ORIGIN,
         ORIGIN + b", " + ORIGIN,
         b"https://private-config@pilot.example",
@@ -201,7 +203,12 @@ def test_invalid_or_duplicate_headers_fail_before_any_body_or_authorization(stri
 def test_sdk_browser_static_and_discovery_routes(strict):
     # An authenticated TLS proxy may connect to Uvicorn over private HTTP.
     with TestClient(app.app, base_url="http://pilot.example") as client:
-        assert "https://pilot.example" in client.get("/join.txt").text
+        protocol = client.get("/join.txt")
+        assert protocol.status_code == 200
+        assert protocol.text.splitlines()[1:3] == [
+            "Base URL: https://pilot.example",
+            "Machine-readable API: https://pilot.example/openapi.json",
+        ]
         assert client.get("/", headers={"Origin": "https://pilot.example"}).status_code == 200
         assert client.get("/static/style.css", headers={"Host": "other.example"}).status_code == 403
         assert client.get("/health", headers={"Origin": "null"}).status_code == 403
