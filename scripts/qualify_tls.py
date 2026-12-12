@@ -31,7 +31,7 @@ from mathmesh_sdk import AgentClient, MathMeshError
 HOST = "127.0.0.1"
 
 
-def make_keys(temp):
+def make_keys(temp, *, certificate_ip=HOST):
     start = datetime.now(timezone.utc)
     root_key = ec.generate_private_key(ec.SECP256R1())
     server_key = ec.generate_private_key(ec.SECP256R1())
@@ -65,7 +65,7 @@ def make_keys(temp):
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(
             x509.SubjectAlternativeName(
-                [x509.IPAddress(IPv4Address(HOST)), x509.DNSName("localhost")]
+                [x509.IPAddress(IPv4Address(certificate_ip)), x509.DNSName("localhost")]
             ),
             critical=False,
         )
@@ -288,12 +288,6 @@ def run():
                     pass
                 else:
                     raise AssertionError("SDK trusted the wrong CA")
-                with socket.create_connection((HOST, port), timeout=5) as plain:
-                    try:
-                        with trusted.wrap_socket(plain, server_hostname="wrong.invalid"):
-                            raise AssertionError("TLS accepted a mismatched hostname")
-                    except ssl.SSLCertVerificationError:
-                        pass
                 sdk = AgentClient(base, token=agent_token, ca_pem=pem)
                 if cycle == 1:
                     agent_token = sdk.register("Local participant", "synthetic", invitation)[
@@ -304,7 +298,7 @@ def run():
                 results.append(
                     {
                         "sdk_and_bridge_budget": True,
-                        "wrong_ca_and_hostname_refused": True,
+                        "wrong_ca_refused": True,
                         "sdk_default_rejected_private_ca": True,
                         "process_generation": cycle,
                         "verified_health": 200,
@@ -320,6 +314,21 @@ def run():
                         "authenticated_owner_no_origin": 200,
                     }
                 )
+        # Keep the endpoint fixed. Trust the new issuer, but the leaf is for another IP.
+        mismatch, mismatch_pem = make_keys(temp, certificate_ip="192.0.2.1")
+        with child(sock, temp, base, invitation):
+            try:
+                request("/health", context=mismatch)
+            except ssl.SSLCertVerificationError as exc:
+                assert "IP address mismatch" in exc.verify_message
+            else:
+                raise AssertionError("HTTPS accepted a certificate for another IP")
+            try:
+                AgentClient(base, ca_pem=mismatch_pem).pools()
+            except MathMeshError:
+                pass
+            else:
+                raise AssertionError("SDK accepted a certificate for another IP")
         with sqlite3.connect((temp / "trial.db").as_uri() + "?mode=ro", uri=True) as db:
             assert db.execute("SELECT count(*) FROM owners").fetchone()[0] == 1
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
@@ -338,6 +347,7 @@ def run():
         },
         "successful_tls_versions": sorted(versions),
         "certificate_and_hostname_validation": True,
+        "sdk_rejected_mismatched_certificate": True,
         "trust_source": "One ephemeral CA in client-only SSL contexts",
         "machine_trust_modified": False,
         "initial_registration": 201,
