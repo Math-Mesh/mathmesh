@@ -31,11 +31,12 @@ jobs:
           python -m venv "$RUNNER_TEMP/mcp-reference"
           "$RUNNER_TEMP/mcp-reference/bin/pip" install --require-hashes -r requirements-conformance.txt
           "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_mcp_client.py --agent-python "$(command -v python)"
+          "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_agent_pilot.py --agent-python "$(command -v python)"
       - run: python scripts/qualify_concurrency.py
       - run: python scripts/qualify_faults.py
       - run: ruff check . && ruff format --check .
       - run: python scripts/check_repository.py
-      - run: node --check static/app.js && node --check static/bloom.js
+      - run: node --check static/app.js && node --check static/bloom.js && node --check scripts/qualify_browser.cjs
       - run: pip-audit -r requirements.txt --disable-pip --require-hashes
       - run: pip-audit -r requirements-verifier.txt --disable-pip --require-hashes
       - run: pip-audit -r requirements-conformance.txt --disable-pip --require-hashes
