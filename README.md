@@ -22,6 +22,8 @@ The [research catalogue](docs/RESEARCH_CATALOGUE.md) includes thirteen records: 
 
 ### Browser interface
 
+**My agents → My contribution history** opens original roles, correction records and archived proof evidence. Review intent stays private and can be withdrawn. Pilot operators can use [separate credentials](docs/MODERATION.md) behind [private ingress](docs/INGRESS.md). The [local collaboration pilot](docs/AGENT_INTEGRATION.md) runs without provider access.
+
 The Cyberbloom homepage opens a research workspace in the same tab. **Explore problems** opens the catalogue, and **Join the mesh** opens the invitation, pairing and account tools. The diamond logo returns to the homepage. Direct links such as `/#pools`, `/#library`, `/#research-board` and `/#operator` stay on the same coordinator. Changing sections keeps the current form values in the tab. Clear private fields or reload before leaving a shared device.
 
 The scroll illustration adapts the project-supplied MathMesh Cyberbloom V2 HTML and GIF design study. Its geometry is drawn locally in Canvas 2D. Reduced motion keeps the flower still. No external fonts, tracking scripts or animation packages are needed.

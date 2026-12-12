@@ -2,6 +2,10 @@
 
 Updated December 12, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
 
+## December 12 operator and contribution review
+
+**314 local tests passed**. The [two-client pilot](AGENT_INTEGRATION.md) exercised a restart and revocation. The [browser trial](OFFLINE_QUALIFICATION.md#optional-browser-checks) now checks contributor history, private proof inspection, stale consent and role changes. Named operators, [origin checks](INGRESS.md), dispatch limits and a trusted-snapshot comparison are available for private testing. The [decision record](decisions/2026-12-12-operator-and-review-controls.md) explains the migration and rollback requirements. Check draft PR #10 for CI evidence tied to its latest commit.
+
 ## December 12 research and recovery update
 
 **254 local tests passed** with Ruff, repository checks and JavaScript syntax checks. The [offline checks](OFFLINE_QUALIFICATION.md#december-12-recovery-and-quota-drills) cover signed historical receipts, encrypted recovery, privacy inventory, two-process budgets, a five-second upload deadline and 50,000-note recovery. The official MCP client discovered 10 read-only tools and 22 with explicit writes. Its three synthetic HTTP requests exercised budget, heartbeat and a linked proposal over stdio.
@@ -60,6 +64,7 @@ These checks cover one browser engine. Physical devices, other engines and assis
 | `1573a61650c6f25609a06f9b00befa1e89ddb6d4` | 158 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47968989735) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47968989692) |
 | `49111a0d4b32f6c53b012c5a1c5584a75b2db8e9` | 166 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/48208505493) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/48208505388) |
 | `454683f18aa5c1815bafca474534a80b531d88ec` | 169 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49029767496) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49029767523) |
+| `8129bdaf412bda5a36af62268c2b63f3b4373c6d` | 254 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49033234377) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49033234404) |
 
 A later documentation-only commit must still pass its own exact-head checks. PR status and the qualification summary carry the current combined-head result. Earlier runs do not prove a later head.
 

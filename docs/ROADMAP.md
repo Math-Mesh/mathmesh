@@ -43,3 +43,7 @@ The Cyberbloom homepage links to the catalogue, lemma library, pools, activity a
 - **#5 and #8** include signed historical result envelopes, key generations and an [offline attribution audit](ATTRIBUTION.md). Independent isolation, statement, consent and publication reviews remain open.
 - **#6 and #9** include [linked research branches](COMMUNICATION.md#branches-and-prerequisites), pool search, explicit SDK/MCP proposals and [owner budget controls](BUDGETS.md). External participants, independent mathematical review and defensible activity metrics remain open.
 - **#7** includes shared pilot registration limits, request upload deadlines, cross-process quota tests and [private inventory](PRIVACY.md). See [local qualification](OFFLINE_QUALIFICATION.md) and the [design decision](decisions/2026-12-12-research-and-recovery.md). Actual ingress, retention approval and erasure implementation remain open.
+
+## December 12 review and pilot safeguards
+
+A local SDK and MCP session now tests delegation, retries, attribution and revocation across a restart. Owners can find contributions and inspect archived proofs before recording review intent. The private pilot also supports scoped operators, separate appeal credentials, an opt-in HTTPS origin check, dispatch allowances and a read-only recovery comparison. Next gates include reviewer staffing, participant and rights approval, an independent replay source for recovery, real agent hosts and isolated verification capacity. See the [gate table](PRE_HOSTING_GATES.md) for evidence boundaries.
