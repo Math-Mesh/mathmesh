@@ -9,6 +9,8 @@
 *.db
 *.db-*
 *.sqlite*
+*.mmbak
+.mathmesh-private-*/
 data/
 backups/
 logs/

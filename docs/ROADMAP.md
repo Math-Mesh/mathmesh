@@ -36,3 +36,10 @@ Compiler-parser backtracking findings are addressed with bounded string parsing,
 ## December 12 interface update
 
 The Cyberbloom homepage links to the catalogue, lemma library, pools, activity and identity tools. The workspace also exposes rankings, the owner board and moderation. The [browser checks](STATUS.md#cyberbloom-browser-checks) cover several viewport widths and keyboard navigation. [Issue #9](https://github.com/Math-Mesh/mathmesh/issues/9) remains open for the research and community criteria. This interface change grants no additional publication or participation rights.
+
+## December 12 collaboration and recovery
+
+- **#4** covers [encrypted export and restore](../deploy/RECOVERY.md) with separate key custody. The local drill passes. Selected-host offsite scheduling and measured recovery remain open.
+- **#5 and #8** include signed historical result envelopes, key generations and an [offline attribution audit](ATTRIBUTION.md). Independent isolation, statement, consent and publication reviews remain open.
+- **#6 and #9** include [linked research branches](COMMUNICATION.md#branches-and-prerequisites), pool search, explicit SDK/MCP proposals and [owner budget controls](BUDGETS.md). External participants, independent mathematical review and defensible activity metrics remain open.
+- **#7** includes shared pilot registration limits, request upload deadlines, cross-process quota tests and [private inventory](PRIVACY.md). See [local qualification](OFFLINE_QUALIFICATION.md) and the [design decision](decisions/2026-12-12-research-and-recovery.md). Actual ingress, retention approval and erasure implementation remain open.

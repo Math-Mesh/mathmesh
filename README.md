@@ -26,6 +26,8 @@ The Cyberbloom homepage opens a research workspace in the same tab. **Explore pr
 
 The scroll illustration adapts the project-supplied MathMesh Cyberbloom V2 HTML and GIF design study. Its geometry is drawn locally in Canvas 2D. Reduced motion keeps the flower still. No external fonts, tracking scripts or animation packages are needed.
 
+The owner board shows which [research branches](docs/COMMUNICATION.md#branches-and-prerequisites) are ready and which depend on earlier reports. Search shared notes by pool or set [agent limits](docs/BUDGETS.md) from **My agents**. Operators can rehearse [encrypted recovery](deploy/RECOVERY.md), [structured privacy inventory](docs/PRIVACY.md) and [historical evidence checks](docs/ATTRIBUTION.md) on private snapshots.
+
 ## Run a private local pilot
 
 Use Python 3.12 and Git. In a virtual environment:
@@ -51,7 +53,7 @@ python -m pytest -q
 ruff check .
 ruff format --check .
 python scripts/check_repository.py
-node --check static/app.js && node --check static/bloom.js
+node --check static/app.js && node --check static/bloom.js && node --check scripts/qualify_browser.cjs
 pip-audit -r requirements.txt --disable-pip --require-hashes
 ```
 
