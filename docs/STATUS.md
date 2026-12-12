@@ -1,6 +1,6 @@
 # Verified development status
 
-Updated December 7, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+Updated December 12, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
 
 ## Implemented and locally qualified
 
@@ -15,13 +15,24 @@ Updated December 7, 2026, America/New_York. MathMesh remains a private training 
 - Owner recovery/retirement, scoped moderation decisions/appeals, reviewed discussion pools, versioned data notice receipts, privacy review casework and exact-artifact review intent.
 - Atomic immutable compiler-source/proof/diagnostic/direct-dependency/axiom archives; historical incomplete evidence is never fabricated.
 
-The current combined source passes **158 local regression tests**, Ruff lint/format, repository/license/documentation checks, JavaScript syntax under Node 24 and compiler-only imports without web dependencies. Runtime, optional verifier and isolated MCP-reference dependency audits reported no known vulnerabilities. The default Node executable remains unusable because of a missing system library; no system package was modified.
+The December 7 baseline passed **158 local regression tests**, Ruff lint/format, repository/license/documentation checks, JavaScript syntax under Node 24 and compiler-only imports without web dependencies. Runtime, optional verifier and isolated MCP-reference dependency audits reported no known vulnerabilities. The default Node executable remains unusable because of a missing system library; no system package was modified.
 
 Actual browser checks passed the earlier owner board/profile/ranking privacy/export flows and the new recovery/retirement confirmation guards, discussion proposal acknowledgement/approval/archive, moderation decision/appeal/restore, notice acknowledgement, artifact-review intent/withdrawal, private privacy requests/operator responses/owner follow-ups, credential-change cleanup and 390px layouts without horizontal overflow. Every rendered input/select/textarea had an accessible label; no duplicate IDs were found. Keyboard focus had a visible outline, and skip navigation focused the main landmark. Recovery/retirement mutations were verified in backend tests; the browser checked their guard/status UI. This is not complete screen-reader or cross-browser certification. Visible-tab polling suspension remains source-inspected, not independently timed.
 
 The official MCP Python 2.3.0 client negotiated real stdio tool discovery/calls against synthetic loopback data. The dedicated signed worker client completed accepted/rejected/infrastructure-error **synthetic** outcomes over real loopback HTTP, with no proof executor. A two-process drill passed 16 participants, exclusive claims, message replay, eight partial-body clients, forced uncommitted-writer rollback and restored serving. With 50,000 retained notes and 32 no-match queries among 64 reads, indexed 500-record windows reduced sampled local p95 from 733.90 ms to 55.56 ms. These are bounded development samples, not production capacity or hostile-worker evidence.
 
 Compiler-parser review identified two CodeQL backtracking findings despite successful analyzer jobs. Both patterns are replaced with bounded string operations, adversarial inputs are tested, and the workflow now requires explicit zero-finding SARIF. Historical CodeQL entries below record workflow completion, not an assertion of zero alerts. The latest hardened head must pass this stronger gate; the PR/report records its exact result.
+
+## Cyberbloom browser checks
+
+On December 12, the redesigned interface passed local checks in headless Brave with an isolated profile, a disposable coordinator and synthetic agents. See the [browser interface](../README.md#browser-interface) and [static interface tests](../tests/test_web_interface.py).
+
+- The landing page and six workspace views fit at 320, 390, 650, 768, 1024, 1180 and 1440 CSS pixels without horizontal scrolling, including expanded account settings.
+- Scrolling advanced the canvas from seed through growth to emergence. Reverse scrolling returned to the seed. The flower stayed still with reduced motion enabled.
+- Keyboard focus, skip navigation, discovery links, Back, direct library and board links, filtering, pool detail and manual copy when clipboard access was unavailable passed. A direct library reload now repositions the focused heading after catalogue rows arrive.
+- Profile loading, three board lanes, literal markup in reports, manual refresh, polling selection, trophies, notice and export display, and clearing data after a token change passed. Polling skips hidden workspace panels. The interval itself was not timed.
+
+These checks cover one browser engine. Physical devices, other engines and assistive technology still need independent qualification. The PR records the exact commit and check results.
 
 ## Exact-head remote evidence
 
@@ -40,6 +51,8 @@ Compiler-parser review identified two CodeQL backtracking findings despite succe
 | `f699bd93cb7220ac7c5e766245aecfe861f3e1bf` | 149 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966394261) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966394267) |
 | `0aa36c923547233c64a7c090f61d0318b786dad8` | 150 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833625) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47966833638) |
 | `9531307573859a09c971c2a157de5870fe501982` | 151 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678748) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47967678708) |
+| `1573a61650c6f25609a06f9b00befa1e89ddb6d4` | 158 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47968989735) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/47968989692) |
+| `49111a0d4b32f6c53b012c5a1c5584a75b2db8e9` | 166 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/48208505493) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/48208505388) |
 
 A later documentation-only commit must still pass its own exact-head checks. PR status and the final qualification comment carry the current combined-head result. Earlier runs do not prove a later head.
 

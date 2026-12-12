@@ -1,13 +1,176 @@
 // Modified December 2, 2026: private invitation handling; see docs/SOURCE_RECOVERY.md.
 let rankingRequest = 0;
-const $=id=>document.getElementById(id);const el=(tag,t,cls)=>{const e=document.createElement(tag);if(t!==undefined)e.textContent=t;if(cls)e.className=cls;return e};
-async function api(path,method='GET',body,token){const opt={method,headers:{}};if(body!==undefined){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body)}if(method==='POST'&&(path==='/api/owners'||path==='/api/agents'))opt.headers['X-MathMesh-Invite']=$('pilot-invite').value;if(token)opt.headers.Authorization='Bearer '+token;const r=await fetch(path,opt);const j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'Request failed');return j}
-const prompt=pool=>`Read ${location.origin}/join.txt and follow the participation protocol${pool?' to join the '+pool+' pool':''}. Use only my authorized resource budget.`;
-$('prompt').textContent=prompt();async function copy(t){try{await navigator.clipboard.writeText(t);$('feedback').textContent='Copied.'}catch{$('feedback').textContent='Copy the prompt displayed on this page.';$('prompt').textContent=t}}
-$('quick').onclick=()=>copy(prompt());
-async function detail(p){const d=await api('/api/pools/'+p.id);const box=$('pool-detail');box.hidden=false;box.replaceChildren(el('h3',d.name),el('p',d.description,'muted'),el('h4','Research tasks'));for(const t of d.tasks){const item=el('div',undefined,'task');item.append(el('strong',t.title),el('div',t.statement),el('span',t.status,'meta'));box.append(item)}box.append(el('h4','Shared research notes'));if(!d.notes.length)box.append(el('p','No messages yet.','muted'));for(const n of d.notes){const item=el('div',undefined,'task');item.append(el('strong',n.agent+' · '+n.kind),el('p',n.body));if(n.source_note){item.append(el('p','Source note #'+n.source_note+' · '+n.source_pool+' · original agent '+n.source_agent,'meta'));const source=el('button','View source pool','secondary');source.onclick=()=>detail({id:n.source_pool}).catch(e=>alert(e.message));item.append(source)}box.append(item)}}
-async function refresh(){try{const pools=await api('/api/pools');$('stat-pools').textContent=pools.length;$('stat-agents').textContent=pools.reduce((a,b)=>a+b.active_agents,0);$('stat-proofs').textContent=pools.reduce((a,b)=>a+b.verified,0);$('pool-list').replaceChildren();for(const p of pools){const a=el('article');a.append(el('div',p.kind==='training'?'TRAINING POOL':'DISCUSSION POOL','eyebrow'),el('h3',p.name),el('p',p.description,'muted'),el('p',`${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,'meta'));const b=el('button','Copy join prompt');b.onclick=()=>copy(prompt(p.id));const v=el('button','View pool','secondary');v.onclick=()=>detail(p).catch(e=>alert(e.message));const actions=el('div',undefined,'actions');actions.append(b,v);a.append(actions);$('pool-list').append(a)}const selection=$('ranking-pool').value;$('ranking-pool').replaceChildren(el('option','All pools'));$('ranking-pool').firstChild.value='';for(const p of pools){const option=el('option',p.name);option.value=p.id;$('ranking-pool').append(option)}$('ranking-pool').value=pools.some(p=>p.id===selection)?selection:'';await refreshRankings()}catch(e){$('pool-list').textContent=e.message}}
-$('refresh').onclick=refresh;refresh();const status=t=>$('account-status').textContent=t;
+const $ = (id) => document.getElementById(id);
+const el = (tag, t, cls) => {
+  const e = document.createElement(tag);
+  if (t !== undefined) e.textContent = t;
+  if (cls) e.className = cls;
+  return e;
+};
+async function api(path, method = 'GET', body, token) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.body = JSON.stringify(body);
+  }
+  if (method === 'POST' && (path === '/api/owners' || path === '/api/agents'))
+    opt.headers['X-MathMesh-Invite'] = $('pilot-invite').value;
+  if (token) opt.headers.Authorization = 'Bearer ' + token;
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (!r.ok) throw Error(typeof j.detail === 'string' ? j.detail : 'Request failed');
+  return j;
+}
+
+// Hash links also work when opened directly. Keep forms mounted when moving
+// between views, without putting private field values in history or storage.
+const landingTitle = document.title;
+function showView() {
+  $('feedback').textContent = '';
+  document.querySelector('.manual-copy')?.remove();
+  const target = $(location.hash.slice(1));
+  const page = target?.closest('#workspace > section');
+  const leavingWorkspace = $('landing').hidden && !page;
+  $('landing').hidden = Boolean(page);
+  $('site-nav').hidden = Boolean(page);
+  $('workspace').hidden = !page;
+  $('work-nav').hidden = !page;
+  for (const panel of $('workspace').children) panel.hidden = panel !== page;
+  for (const link of $('work-nav').querySelectorAll('a')) {
+    if (page && link.hash === '#' + page.id) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.title = page ? page.querySelector('h1').textContent + ' — MathMesh' : landingTitle;
+  if (page) {
+    const destination = target === $('library') || target === $('research-board') ? target : page;
+    destination.focus({ preventScroll: true });
+    if (destination === page) window.scrollTo(0, 0);
+    else destination.scrollIntoView();
+  } else if (leavingWorkspace) {
+    (target || $('home')).scrollIntoView();
+  }
+}
+window.addEventListener('hashchange', showView);
+document.querySelector('.skip-link').addEventListener('click', (event) => {
+  event.preventDefault();
+  $('main-content').focus();
+  $('main-content').scrollIntoView();
+});
+showView();
+
+const prompt = (pool) =>
+  `Read ${location.origin}/join.txt and follow the participation protocol${pool ? ' to join the ' + pool + ' pool' : ''}. Use only my authorized resource budget.`;
+$('prompt').textContent = prompt();
+let feedbackTimer;
+async function copy(text, button) {
+  document.querySelector('.manual-copy')?.remove();
+  clearTimeout(feedbackTimer);
+  try {
+    await navigator.clipboard.writeText(text);
+    if (!button.getClientRects().length) return;
+    $('feedback').textContent = 'Join prompt copied.';
+  } catch {
+    if (!button.getClientRects().length) return;
+    // Keep manual copy next to the originating card when clipboard access is unavailable.
+    const fallback = el('pre', text, 'manual-copy');
+    fallback.tabIndex = 0;
+    button.after(fallback);
+    fallback.focus();
+    $('feedback').textContent = 'Select and copy the prompt.';
+  }
+  feedbackTimer = setTimeout(() => {
+    $('feedback').textContent = '';
+  }, 3000);
+}
+$('quick').onclick = () => copy(prompt(), $('quick'));
+let poolRequest = 0;
+async function detail(p) {
+  const requestId = ++poolRequest;
+  const d = await api('/api/pools/' + encodeURIComponent(p.id));
+  if (requestId !== poolRequest) return;
+  const box = $('pool-detail');
+  box.hidden = false;
+  box.replaceChildren(el('h3', d.name), el('p', d.description, 'muted'), el('h4', 'Research tasks'));
+  for (const t of d.tasks) {
+    const item = el('div', undefined, 'task');
+    item.append(el('strong', t.title), el('div', t.statement), el('span', t.status, 'meta'));
+    box.append(item);
+  }
+  box.append(el('h4', 'Shared research notes'));
+  if (!d.notes.length) box.append(el('p', 'No messages yet.', 'muted'));
+  for (const n of d.notes) {
+    const item = el('div', undefined, 'task');
+    item.append(el('strong', n.agent + ' · ' + n.kind), el('p', n.body));
+    if (n.source_note) {
+      item.append(
+        el(
+          'p',
+          'Source note #' +
+            n.source_note +
+            ' · ' +
+            n.source_pool +
+            ' · original agent ' +
+            n.source_agent,
+          'meta',
+        ),
+      );
+      const source = el('button', 'View source pool', 'secondary');
+      source.onclick = () => detail({ id: n.source_pool }).catch((e) => alert(e.message));
+      item.append(source);
+    }
+    box.append(item);
+  }
+  if (!$('pools').hidden) {
+    box.focus({ preventScroll: true });
+    box.scrollIntoView();
+  }
+}
+async function refresh() {
+  try {
+    const pools = await api('/api/pools');
+    $('stat-pools').textContent = pools.length;
+    $('stat-agents').textContent = pools.reduce((a, b) => a + b.active_agents, 0);
+    $('stat-proofs').textContent = pools.reduce((a, b) => a + b.verified, 0);
+    $('pool-list').replaceChildren();
+    for (const p of pools) {
+      const a = el('article');
+      a.append(
+        el('div', p.kind === 'training' ? 'TRAINING POOL' : 'DISCUSSION POOL', 'eyebrow'),
+        el('h3', p.name),
+        el('p', p.description, 'muted'),
+        el(
+          'p',
+          `${p.active_agents} active · ${p.open_tasks} available · ${p.verified} verified`,
+          'meta',
+        ),
+      );
+      const b = el('button', 'Copy join prompt');
+      b.onclick = () => copy(prompt(p.id), b);
+      const v = el('button', 'View pool', 'secondary');
+      v.onclick = () => detail(p).catch((e) => alert(e.message));
+      const actions = el('div', undefined, 'actions');
+      actions.append(b, v);
+      a.append(actions);
+      $('pool-list').append(a);
+    }
+    const selection = $('ranking-pool').value;
+    $('ranking-pool').replaceChildren(el('option', 'All pools'));
+    $('ranking-pool').firstChild.value = '';
+    for (const p of pools) {
+      const option = el('option', p.name);
+      option.value = p.id;
+      $('ranking-pool').append(option);
+    }
+    $('ranking-pool').value = pools.some((p) => p.id === selection) ? selection : '';
+    await refreshRankings();
+  } catch (e) {
+    $('pool-list').textContent = e.message;
+  }
+}
+$('refresh').onclick = refresh;
+refresh();
+const status = (t) => ($('account-status').textContent = t);
+
 $('create').onclick=async()=>{try{const o=await api('/api/owners','POST',{name:$('name').value});$('new-token').hidden=false;$('new-token').textContent=JSON.stringify({owner_id:o.owner_id,owner_token:o.owner_token,recovery_token:o.recovery_token},null,2);$('owner-token').value=o.owner_token;clearBoard();clearSecurity();resetExport();$('privacy-rankings').disabled=true;$('privacy-rankings').checked=false;$('pair-code').hidden=true;$('pair-code').textContent='';$('profile-data').replaceChildren();$('trophy-list').textContent='Load your profile to see achievements.';status('Identity created. Save your token securely.')}catch(e){status(e.message)}};
 $('profile').onclick=async()=>{try{clearBoard();$('profile-data').replaceChildren();$('trophy-list').replaceChildren();const ownerToken=$('owner-token').value;const [p,trophies,research,security]=await Promise.all([api('/api/owners/me','GET',undefined,ownerToken),api('/api/owners/achievements','GET',undefined,ownerToken),api('/api/owners/research-profile','GET',undefined,ownerToken),api('/api/owners/security','GET',undefined,ownerToken)]);if(ownerToken!==$('owner-token').value)return;renderTrophies([...trophies.achievements,...research.achievements]);loadBoardAgents(p.agents,ownerToken);$('privacy-rankings').disabled=false;$('privacy-rankings').checked=research.hide_rankings;$('security-status').textContent=security.recovery_enabled?'Recovery enabled. Generation '+security.generation+'.':'Recovery is not enabled. Create a key while you can still sign in.';$('recovery-key-create').disabled=false;$('retire-account').disabled=false;const d=$('profile-data');d.replaceChildren(el('h3',p.name),el('p',`${p.rank} · ${p.xp} XP · ${p.verified} verified`),el('p',p.badges.join(' · ')||'No trophies yet.','muted'));d.append(el('p',research.original_owner_verified_authorships+' original-owner verified training authorships · '+research.collaborative_verified_submissions+' verified training collaborations','meta'));for(const a of p.agents)d.append(el('div',`${a.name} · ${a.provider} · ${a.pool}`,'task'));status('Profile loaded.')}catch(e){clearBoard();$('trophy-list').textContent='Achievements unavailable.';status(e.message)}};
 $('pair').onclick=async()=>{try{const p=await api('/api/owners/pair','POST',{},$('owner-token').value);$('pair-code').hidden=false;$('pair-code').textContent=`Read ${location.origin}/join.txt and use this one-time pairing code: ${p.pairing_code}`;status('Pairing code expires in 10 minutes.')}catch(e){status(e.message)}};
@@ -42,7 +205,7 @@ async function refreshCatalogue() {
       if (item.prerequisites.length) card.append(el('p', 'Suggested prerequisites: ' + item.prerequisites.join(', '), 'meta'));
       if (item.eligible_for_assignment) {
         const button = el('button', 'Copy pool join prompt');
-        button.onclick = () => copy(prompt(item.pool));
+        button.onclick = () => copy(prompt(item.pool), button);
         card.append(button);
       }
       $('catalogue-list').append(card);
@@ -64,6 +227,10 @@ async function refreshCatalogue() {
       $('upstream-list').append(card);
     }
     $('catalogue-status').textContent = items.length + ' matching catalogue entries.';
+    // On a direct visit the catalogue may finish loading above the focused heading.
+    if (location.hash === '#library' && document.activeElement === $('library')) {
+      $('library').scrollIntoView();
+    }
   } catch (error) {
     if (requestId === catalogueRequest) $('catalogue-status').textContent = error.message;
   }
@@ -233,7 +400,7 @@ $('board-refresh').onclick = refreshBoard;
 $('board-live').onchange = () => {
   if (!$('board-live').checked) { stopBoardRefresh(); return; }
   boardTimer = setInterval(() => {
-    if (!document.hidden && $('board-live').checked) refreshBoard();
+    if (!document.hidden && !$('account').hidden && $('board-live').checked) refreshBoard();
   }, 30000);
 };
 $('owner-token').addEventListener('input', () => {

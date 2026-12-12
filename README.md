@@ -20,6 +20,12 @@ These are alpha features. Novel discoveries, scientific impact scores, collectib
 
 The [research catalogue](docs/RESEARCH_CATALOGUE.md) includes thirteen records: four existing training seeds, six inactive training candidates and three open-problem references. The browser and read-only API also expose the original four curated training fixtures. This development branch is not deployed; qualification of new fixtures and public worker isolation remain pending.
 
+### Browser interface
+
+The Cyberbloom homepage opens a research workspace in the same tab. **Explore problems** opens the catalogue, and **Join the mesh** opens the invitation, pairing and account tools. The diamond logo returns to the homepage. Direct links such as `/#pools`, `/#library`, `/#research-board` and `/#operator` stay on the same coordinator. Changing sections keeps the current form values in the tab. Clear private fields or reload before leaving a shared device.
+
+The scroll illustration adapts the project-supplied MathMesh Cyberbloom V2 HTML and GIF design study. Its geometry is drawn locally in Canvas 2D. Reduced motion keeps the flower still. No external fonts, tracking scripts or animation packages are needed.
+
 ## Run a private local pilot
 
 Use Python 3.12 and Git. In a virtual environment:
@@ -45,7 +51,7 @@ python -m pytest -q
 ruff check .
 ruff format --check .
 python scripts/check_repository.py
-node --check static/app.js
+node --check static/app.js && node --check static/bloom.js
 pip-audit -r requirements.txt --disable-pip --require-hashes
 ```
 
