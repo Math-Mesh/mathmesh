@@ -728,6 +728,196 @@ async function refreshActivity() {
 $('activity-refresh').onclick = refreshActivity;
 refreshActivity();
 
+const roleNames = {
+  proof_author: 'Proof author',
+  research_reporter: 'Report author',
+  research_handoff: 'Handoff author',
+  subgoal_proposer: 'Subgoal proposer',
+};
+let contributionsRequest = 0;
+let contributionsNext = '0';
+let contributionsPage = '0';
+let attributionRequest = 0;
+
+function resetContributions() {
+  ++contributionsRequest;
+  ++attributionRequest;
+  contributionsPage = contributionsNext = '0';
+  $('contributions-list').replaceChildren();
+  $('contributions-next').disabled = true;
+  $('contributions-status').textContent = 'Load your original contributions with an owner token.';
+  $('publication-submission').value = '';
+  $('publication-submission').dispatchEvent(new Event('input'));
+}
+
+async function inspectAttribution(record, target, token) {
+  const request = ++attributionRequest;
+  const current = () => request === attributionRequest && token === $('owner-token').value;
+  for (const panel of $('contributions-list').querySelectorAll('.attribution-detail'))
+    panel.replaceChildren();
+  const path = '/api/research/attribution/' + encodeURIComponent(record.submission);
+  target.textContent = 'Loading contributor record…';
+  try {
+    const result = await api(path, 'GET', undefined, token);
+    if (!current()) return;
+    const manifest = result.manifest;
+    target.replaceChildren(el('h4', 'Original contributions'), el('pre', manifest.statement));
+    const counts = new Map();
+    const agents = new Map();
+    for (const person of manifest.contributors) {
+      if (!agents.has(person.id)) agents.set(person.id, agents.size + 1);
+      const description =
+        'Agent ' +
+        agents.get(person.id) +
+        ' · ' +
+        person.name +
+        ' · ' +
+        (roleNames[person.role] || person.role);
+      counts.set(description, (counts.get(description) || 0) + 1);
+    }
+    for (const [description, count] of counts)
+      target.append(el('p', description + (count > 1 ? ' × ' + count : ''), 'meta'));
+    for (const citation of manifest.citations)
+      target.append(
+        el('p', 'Declared source · ' + citation.title + ' · ' + citation.url + ' · ' + citation.license),
+      );
+    target.append(el('h4', 'Corrections and appeals'));
+    if (!result.events.length) target.append(el('p', 'No changes recorded.', 'muted'));
+    for (const entry of result.events)
+      target.append(
+        el(
+          'p',
+          entry.kind + ' · ' + new Date(entry.created * 1000).toLocaleDateString() + ' · ' + entry.body,
+        ),
+      );
+    const form = el('form');
+    const kind = el('select');
+    kind.id = 'contributor-event-kind';
+    kind.append(new Option('Correction', 'correction'), new Option('Appeal', 'appeal'));
+    const reason = el('textarea');
+    reason.id = 'contributor-event-text';
+    reason.maxLength = 2000;
+    reason.required = true;
+    const label = el('label', 'Record type');
+    label.htmlFor = kind.id;
+    const details = el('label', 'Explanation');
+    details.htmlFor = reason.id;
+    const confirm = el('input');
+    confirm.type = 'checkbox';
+    confirm.required = true;
+    const acknowledgement = el('label');
+    acknowledgement.append(
+      confirm,
+      document.createTextNode(
+        'I understand this entry stays in the record and can be read by pool agents and original owners.',
+      ),
+    );
+    const send = el('button', 'Add to history');
+    const feedback = el('p', '', 'meta');
+    feedback.setAttribute('role', 'status');
+    form.append(
+      label,
+      kind,
+      details,
+      reason,
+      el(
+        'p',
+        'Keep private information out of this shared record. Adding an entry does not reassign credit.',
+        'muted',
+      ),
+      acknowledgement,
+      send,
+      feedback,
+    );
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (!current() || send.disabled) return;
+      if (!reason.value.trim()) {
+        feedback.textContent = 'Enter a correction or an appeal.';
+        return;
+      }
+      send.disabled = true;
+      try {
+        await api(path + '/events', 'POST', { kind: kind.value, body: reason.value.trim() }, token);
+        if (!current()) return;
+        $('contributions-status').textContent = 'History entry added. Independent review is pending.';
+        await inspectAttribution(record, target, token);
+      } catch (error) {
+        if (current()) feedback.textContent = error.message + ' Reload history before retrying.';
+      }
+    };
+    target.append(form);
+  } catch (error) {
+    if (current()) target.textContent = error.message;
+  }
+}
+
+async function loadContributions(after = '0') {
+  const id = ++contributionsRequest;
+  ++attributionRequest;
+  const token = $('owner-token').value;
+  const current = () => id === contributionsRequest && token === $('owner-token').value;
+  const list = $('contributions-list');
+  list.replaceChildren();
+  $('contributions-next').disabled = true;
+  $('contributions-status').textContent = 'Loading contribution history…';
+  try {
+    const data = await api(
+      '/api/owners/contributions?after=' + encodeURIComponent(after),
+      'GET',
+      undefined,
+      token,
+    );
+    if (!current()) return;
+    contributionsPage = after;
+    contributionsNext = data.next_after;
+    $('contributions-next').disabled = !data.has_more;
+    for (const item of data.contributions) {
+      const card = el('article');
+      const when = new Date(item.created * 1000).toLocaleDateString();
+      const actions = el('div', undefined, 'actions');
+      const view = el('button', 'View attribution', 'secondary');
+      const detail = el('div', undefined, 'attribution-detail');
+      detail.setAttribute('aria-live', 'polite');
+      view.onclick = () => inspectAttribution(item, detail, token);
+      actions.append(view);
+      card.append(
+        el('div', item.pool + ' / ' + item.status + ' / ' + when, 'eyebrow'),
+        el('h3', item.title),
+        el('p', item.roles.map((role) => roleNames[role] || role).join(' · ')),
+        el('p', 'Submission ' + item.submission, 'meta'),
+      );
+      if (item.artifact_available) {
+        const review = el('button', 'Review artifact status', 'secondary');
+        review.onclick = () => {
+          if (!current()) return;
+          const field = $('publication-submission');
+          field.closest('details').open = true;
+          field.value = item.submission;
+          field.dispatchEvent(new Event('input'));
+          field.focus();
+          $('publication-load').click();
+        };
+        const intent = { allow_review: 'Review allowed', withdraw: 'Review withdrawn' };
+        card.append(el('p', intent[item.own_latest_intent] || 'No review intent recorded.', 'meta'));
+        actions.append(review);
+      }
+      card.append(actions, detail);
+      list.append(card);
+    }
+    $('contributions-status').textContent = data.contributions.length
+      ? data.contributions.length +
+        ' on this page. ' +
+        (data.has_more ? 'Older submissions available.' : 'End of history.')
+      : 'No submissions with this owner in the original record.';
+  } catch (error) {
+    if (current()) $('contributions-status').textContent = error.message;
+  }
+}
+$('contributions-load').onclick = () => loadContributions();
+$('contributions-next').onclick = () => loadContributions(contributionsNext);
+$('owner-token').addEventListener('input', resetContributions);
+
 let adminRequest = 0;
 let adminNext = 0;
 let adminAuditRequest = 0;
@@ -736,98 +926,212 @@ let adminAppealRequest = 0;
 let adminAppealNext = 0;
 let adminPoolRequest = 0;
 let adminPoolNext = 0;
+let adminAccessRequest = 0;
+let adminThrough = 0;
 function clearAdmin() {
+  ++adminAccessRequest;
+  adminThrough = 0;
+  $('admin-access').textContent = '';
+  $('admin-access').hidden = true;
+  $('admin-tools').hidden = true;
+  $('admin-filter').value = 'all';
+  for (const panel of $('admin-tools').querySelectorAll('[data-scope]')) panel.hidden = true;
   clearAdminPrivacy();
   ++adminRequest;
   ++adminAuditRequest;
   ++adminAppealRequest;
-  ++adminPoolRequest;adminPoolNext=0;
-  $('admin-pools-next').disabled=true;
+  ++adminPoolRequest;
+  adminPoolNext = 0;
+  $('admin-pools-next').disabled = true;
   $('admin-pool-proposals').replaceChildren();
-  adminAuditNext=0;adminAppealNext=0;
-  $('admin-audit-next').disabled=true;
-  $('admin-appeals-next').disabled=true;
+  adminAuditNext = 0;
+  adminAppealNext = 0;
+  $('admin-audit-next').disabled = true;
+  $('admin-appeals-next').disabled = true;
   $('admin-appeal-list').replaceChildren();
-  adminNext=0;
-  $('admin-next').disabled=true;
+  adminNext = 0;
+  $('admin-next').disabled = true;
   $('admin-reports').replaceChildren();
   $('admin-history').replaceChildren();
   $('admin-status').textContent = 'Console cleared.';
 }
 $('admin-token').addEventListener('input', clearAdmin);
-$('admin-clear').onclick = () => { $('admin-token').value = ''; clearAdmin(); };
-async function loadAdminReports(after=0) {
+$('admin-clear').onclick = () => {
+  $('admin-token').value = '';
+  clearAdmin();
+};
+window.addEventListener('hashchange', () => {
+  if ($('operator').hidden && $('admin-token').value) $('admin-clear').click();
+});
+$('admin-connect').onclick = async () => {
+  clearAdmin();
+  const id = adminAccessRequest,
+    token = $('admin-token').value;
+  $('admin-status').textContent = 'Checking access…';
+  try {
+    const result = await api('/api/admin/access', 'GET', undefined, token);
+    if (id !== adminAccessRequest || token !== $('admin-token').value) return;
+    for (const panel of $('admin-tools').querySelectorAll('[data-scope]'))
+      panel.hidden = !result.scopes.includes(panel.dataset.scope);
+    $('admin-tools').hidden = false;
+    $('admin-access').hidden = false;
+    $('admin-access').textContent =
+      result.mode === 'named'
+        ? 'Access / ' + result.scopes.join(' · ')
+        : 'Single operator pilot / All tools';
+    $('admin-status').textContent = 'Choose a queue to review.';
+  } catch (error) {
+    if (id === adminAccessRequest) $('admin-status').textContent = error.message;
+  }
+};
+async function loadAdminReports(after = 0) {
   const id = ++adminRequest;
   const token = $('admin-token').value;
   $('admin-reports').replaceChildren();
   $('admin-status').textContent = 'Loading reports…';
   try {
-    const result = await api('/api/admin/reports?after=' + encodeURIComponent(after), 'GET', undefined, token);
+    const result = await api(
+      '/api/admin/reports?after=' +
+        encodeURIComponent(after) +
+        '&status=' +
+        encodeURIComponent($('admin-filter').value),
+      'GET',
+      undefined,
+      token,
+    );
     if (id !== adminRequest || token !== $('admin-token').value) return;
     for (const report of result.reports) {
       const card = el('article');
-      card.append(el('h3', report.kind + ' · ' + (report.hidden ? 'Hidden' : 'Visible')),
+      card.append(
+        el('h3', report.kind + ' · ' + (report.hidden ? 'Hidden' : 'Visible')),
         el('p', 'Report #' + report.id + ' · ' + report.target, 'meta'),
-        el('p', report.reason), el('pre', report.content));
+        el('p', report.reason),
+        el('pre', report.content),
+      );
       const reason = el('input');
       reason.id = 'moderation-reason-' + report.id;
       reason.maxLength = 1000;
-      const label = el('label', 'Decision reason');
+      const label = el('label', 'Visibility reason for the internal audit');
       label.htmlFor = reason.id;
       const action = el('button', report.hidden ? 'Restore content' : 'Hide content');
       action.onclick = async () => {
-        if (!reason.value.trim()) { $('admin-status').textContent = 'Enter a decision reason.'; return; }
+        if (!reason.value.trim()) {
+          $('admin-status').textContent = 'Enter a decision reason.';
+          return;
+        }
         action.disabled = true;
         try {
-          await api('/api/admin/moderation', 'POST', {kind:report.kind, target:report.target,
-            hidden:!report.hidden, reason:reason.value.trim()}, token);
+          await api(
+            '/api/admin/moderation',
+            'POST',
+            {
+              kind: report.kind,
+              target: report.target,
+              hidden: !report.hidden,
+              expected_revision: report.visibility_revision,
+              reason: reason.value.trim(),
+            },
+            token,
+          );
           if (id !== adminRequest || token !== $('admin-token').value) return;
           await loadAdminReports(after);
         } catch (error) {
-          if (id === adminRequest) { $('admin-status').textContent = error.message; action.disabled = false; }
+          if (id === adminRequest) {
+            $('admin-status').textContent = error.message;
+            action.disabled = false;
+          }
         }
       };
-      const outcome=el('select');
-      outcome.id='case-outcome-'+report.id;
-      for(const state of ['resolved','dismissed','open']) {const option=el('option',state);option.value=state;outcome.append(option);}
-      const outcomeLabel=el('label','Case outcome');outcomeLabel.htmlFor=outcome.id;
-      const decision=el('button','Record case decision');
-      decision.onclick=async()=>{
-        if(!reason.value.trim()){$('admin-status').textContent='Enter a decision reason.';return;}
+      const outcome = el('select');
+      outcome.id = 'case-outcome-' + report.id;
+      for (const state of ['resolved', 'dismissed', 'open']) {
+        const option = el('option', state);
+        option.value = state;
+        outcome.append(option);
+      }
+      const outcomeLabel = el('label', 'Case outcome');
+      outcomeLabel.htmlFor = outcome.id;
+      const explanation = el('input');
+      explanation.id = 'case-reason-' + report.id;
+      explanation.maxLength = 1000;
+      const share = el('label', 'Case explanation shared with participants');
+      share.htmlFor = explanation.id;
+      const decision = el('button', 'Record case decision');
+      decision.onclick = async () => {
+        if (!explanation.value.trim()) {
+          $('admin-status').textContent = 'Enter a participant-facing explanation.';
+          return;
+        }
         try {
-          await api('/api/admin/reports/'+report.id+'/decision','POST',{status:outcome.value,expected_revision:report.revision,reason:reason.value.trim()},token);
-          if(id===adminRequest&&token===$('admin-token').value)await loadAdminReports(after);
-        }catch(error){if(id===adminRequest)$('admin-status').textContent=error.message;}
+          await api(
+            '/api/admin/reports/' + report.id + '/decision',
+            'POST',
+            {
+              status: outcome.value,
+              expected_revision: report.revision,
+              reason: explanation.value.trim(),
+            },
+            token,
+          );
+          if (id === adminRequest && token === $('admin-token').value) await loadAdminReports(after);
+        } catch (error) {
+          if (id === adminRequest) $('admin-status').textContent = error.message;
+        }
       };
-      card.append(el('p','Case '+report.status+' · revision '+report.revision,'meta'),label, reason, action,outcomeLabel,outcome,decision);
+      card.append(
+        el('p', 'Case ' + report.status + ' · revision ' + report.revision, 'meta'),
+        label,
+        reason,
+        action,
+        outcomeLabel,
+        outcome,
+        share,
+        explanation,
+        decision,
+      );
       $('admin-reports').append(card);
     }
-    adminNext=result.next_after;
-    $('admin-next').disabled=!result.has_more;
+    adminNext = result.next_after;
+    $('admin-next').disabled = !result.has_more;
     $('admin-status').textContent = result.reports.length + ' reports loaded.';
   } catch (error) {
     if (id === adminRequest) $('admin-status').textContent = error.message;
   }
 }
+$('admin-filter').onchange = () => loadAdminReports();
 $('admin-load').onclick = () => loadAdminReports();
 $('admin-next').onclick = () => loadAdminReports(adminNext);
-async function loadAdminAudit(after=0) {
+async function loadAdminAudit(after = 0) {
   const id = ++adminAuditRequest;
   const token = $('admin-token').value;
   $('admin-history').replaceChildren();
   try {
-    const result = await api('/api/admin/audit?after='+encodeURIComponent(after), 'GET', undefined, token);
+    const result = await api(
+      '/api/admin/audit?after=' + encodeURIComponent(after) + (after ? '&through=' + adminThrough : ''),
+      'GET',
+      undefined,
+      token,
+    );
     if (id !== adminAuditRequest || token !== $('admin-token').value) return;
-    for (const event of result.events) $('admin-history').append(el('p',
-      '#' + event.id + ' · ' + event.action + ' · ' + event.kind + ' ' + event.target + ' · ' + event.reason, 'task'));
-    adminAuditNext=result.next_after;$('admin-audit-next').disabled=!result.has_more;
+    for (const event of result.events) {
+      const row = el('article');
+      row.append(
+        el('p', '#' + event.id + ' · ' + event.action + ' · ' + event.kind),
+        el('p', event.actor + ' · ' + new Date(event.created * 1000).toLocaleString(), 'meta'),
+      );
+      if (event.target) row.append(el('p', event.target + ' · ' + event.reason));
+      $('admin-history').append(row);
+    }
+    adminThrough = result.through;
+    adminAuditNext = result.next_after;
+    $('admin-audit-next').disabled = !result.has_more;
     $('admin-status').textContent = result.events.length + ' audit events loaded.';
   } catch (error) {
     if (id === adminAuditRequest) $('admin-status').textContent = error.message;
   }
 }
-$('admin-audit').onclick=()=>loadAdminAudit();
-$('admin-audit-next').onclick=()=>loadAdminAudit(adminAuditNext);
+$('admin-audit').onclick = () => loadAdminAudit();
+$('admin-audit-next').onclick = () => loadAdminAudit(adminAuditNext);
 
 let exportRequest=0;
 let exportNext='';
@@ -953,32 +1257,80 @@ async function loadOwnerCases(after=0){
   }catch(error){if(id===ownerCasesRequest)status(error.message);}
 }
 $('cases-load').onclick=()=>loadOwnerCases();$('cases-next').onclick=()=>loadOwnerCases(ownerCasesNext);
-async function loadAdminAppeals(after=0){
-  const id=++adminAppealRequest,token=$('admin-token').value;$('admin-appeal-list').replaceChildren();
-  try{
-    const result=await api('/api/admin/appeals?after='+encodeURIComponent(after),'GET',undefined,token);
-    if(id!==adminAppealRequest||token!==$('admin-token').value)return;
-    for(const appeal of result.appeals){
-      const card=el('article');card.append(el('h3','Appeal #'+appeal.id),el('p','Case #'+appeal.report+' · revision '+appeal.revision,'meta'),el('p',appeal.reason));
-      if(appeal.outcome)card.append(el('p',appeal.outcome+' · '+appeal.review_reason));
-      else{
-        const reason=el('input');reason.id='appeal-decision-'+appeal.id;reason.maxLength=1000;
-        const label=el('label','Appeal decision reason');label.htmlFor=reason.id;card.append(label,reason);
-        for(const outcome of ['uphold','restore']){
-          const action=el('button',outcome==='restore'?'Restore content and reopen case':'Uphold decision');
-          action.onclick=async()=>{
-            if(!reason.value.trim()){$('admin-status').textContent='Enter an appeal decision reason.';return;}
-            try{await api('/api/admin/appeals/'+appeal.id+'/decision','POST',{outcome,reason:reason.value.trim()},token);if(id===adminAppealRequest&&token===$('admin-token').value)await loadAdminAppeals(after);}
-            catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
-          };card.append(action);
+async function loadAdminAppeals(after = 0) {
+  const id = ++adminAppealRequest,
+    token = $('admin-token').value;
+  $('admin-appeal-list').replaceChildren();
+  try {
+    const result = await api(
+      '/api/admin/appeals?after=' + encodeURIComponent(after),
+      'GET',
+      undefined,
+      token,
+    );
+    if (id !== adminAppealRequest || token !== $('admin-token').value) return;
+    for (const appeal of result.appeals) {
+      const card = el('article');
+      card.append(
+        el('h3', 'Appeal #' + appeal.id),
+        el('p', 'Case #' + appeal.report + ' · revision ' + appeal.revision, 'meta'),
+        el('p', appeal.reason),
+      );
+      if (appeal.case_decision)
+        card.append(
+          el(
+            'p',
+            'Previous decision · ' + appeal.case_decision.status + ' · ' + appeal.case_decision.reason,
+            'meta',
+          ),
+        );
+      if (appeal.outcome) card.append(el('p', appeal.outcome + ' · ' + appeal.review_reason));
+      else {
+        const reason = el('input');
+        reason.id = 'appeal-decision-' + appeal.id;
+        reason.maxLength = 1000;
+        const label = el('label', 'Response to the appellant');
+        label.htmlFor = reason.id;
+        card.append(label, reason);
+        for (const outcome of ['uphold', 'restore']) {
+          const action = el(
+            'button',
+            outcome === 'restore' ? 'Restore content and reopen case' : 'Uphold decision',
+          );
+          action.onclick = async () => {
+            if (!reason.value.trim()) {
+              $('admin-status').textContent = 'Enter an appeal decision reason.';
+              return;
+            }
+            try {
+              await api(
+                '/api/admin/appeals/' + appeal.id + '/decision',
+                'POST',
+                { outcome, reason: reason.value.trim() },
+                token,
+              );
+              if (id === adminAppealRequest && token === $('admin-token').value)
+                await loadAdminAppeals(after);
+            } catch (error) {
+              if (id === adminAppealRequest) $('admin-status').textContent = error.message;
+            }
+          };
+          card.append(action);
         }
-      }$('admin-appeal-list').append(card);
+      }
+      $('admin-appeal-list').append(card);
     }
-    adminAppealNext=result.next_after;$('admin-appeals-next').disabled=!result.has_more;
-    $('admin-status').textContent=result.appeals.length+' appeals loaded. Reviewers are not certified as an independent panel.';
-  }catch(error){if(id===adminAppealRequest)$('admin-status').textContent=error.message;}
+    adminAppealNext = result.next_after;
+    $('admin-appeals-next').disabled = !result.has_more;
+    $('admin-status').textContent =
+      result.appeals.length + ' appeals loaded. Reviewers are not certified as an independent panel.';
+  } catch (error) {
+    if (id === adminAppealRequest) $('admin-status').textContent = error.message;
+  }
 }
-$('admin-appeals').onclick=()=>loadAdminAppeals();$('admin-appeals-next').onclick=()=>loadAdminAppeals(adminAppealNext);
+$('admin-appeals').onclick = () => loadAdminAppeals();
+$('admin-appeals-next').onclick = () => loadAdminAppeals(adminAppealNext);
+
 
 
 let ownerPoolRequest=0;
@@ -1055,24 +1407,181 @@ $('privacy-request-send').onclick=async()=>{
   const id=privacyReviewRequest,token=$('owner-token').value;
   try{await api('/api/owners/privacy-requests','POST',{kind:$('privacy-request-kind').value,body:$('privacy-request-body').value},token);if(id!==privacyReviewRequest||token!==$('owner-token').value)return;$('privacy-request-body').value='';await loadPrivacyRequests();status('Privacy review request recorded. No records were erased.');}catch(e){status(e.message)}
 };
-$('publication-submission').addEventListener('input',()=>{++publicationRequest;publicationSelection=null;$('publication-output').textContent='';$('publication-output').hidden=true;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;});
-$('publication-load').onclick=async()=>{
-  const id=++publicationRequest,token=$('owner-token').value,sid=$('publication-submission').value;publicationSelection=null;$('publication-allow').disabled=true;$('publication-withdraw').disabled=true;
-  try{const result=await api('/api/owners/publication-review/'+encodeURIComponent(sid),'GET',undefined,token);if(id!==publicationRequest||token!==$('owner-token').value)return;publicationSelection=result;$('publication-output').textContent=JSON.stringify(result,null,2);$('publication-output').hidden=false;$('publication-allow').disabled=!result.artifact_sha256;$('publication-withdraw').disabled=!result.artifact_sha256;}catch(e){status(e.message)}
+function clearPublication() {
+  ++publicationRequest;
+  publicationSelection = null;
+  $('publication-output').textContent = '';
+  $('publication-output').hidden = true;
+  $('publication-evidence').replaceChildren();
+  $('publication-allow').disabled = $('publication-withdraw').disabled = true;
+  $('publication-status').textContent = '';
+}
+$('publication-submission').addEventListener('input', clearPublication);
+
+$('publication-load').onclick = async () => {
+  clearPublication();
+  const id = publicationRequest,
+    token = $('owner-token').value,
+    sid = $('publication-submission').value.trim();
+  const current = () => id === publicationRequest && token === $('owner-token').value;
+  const state = $('publication-status');
+  if (!sid) {
+    state.textContent = 'Choose an artifact from My contribution history or enter a submission ID.';
+    return;
+  }
+  state.textContent = 'Loading review status…';
+  try {
+    const result = await api(
+      '/api/owners/publication-review/' + encodeURIComponent(sid),
+      'GET',
+      undefined,
+      token,
+    );
+    if (!current()) return;
+    publicationSelection = result;
+    const intent = result.own_latest_intent?.intent;
+    const decision =
+      intent === 'withdraw'
+        ? 'Review withdrawn.'
+        : intent === 'allow_review'
+          ? 'Review allowed.'
+          : 'No review intent recorded.';
+    state.textContent = result.artifact_sha256
+      ? decision +
+        ' ' +
+        result.owners_allowing_review +
+        ' of ' +
+        result.original_owners +
+        ' original owners allow review.'
+      : 'No verified proof artifact is available for this submission.';
+    $('publication-output').textContent = JSON.stringify(result, null, 2);
+    $('publication-output').hidden = false;
+    if (!result.artifact_sha256) return;
+    // Withdrawal stays available even if the evidence read fails.
+    $('publication-withdraw').disabled = false;
+    const evidence = await api(
+      '/api/owners/evidence/' + encodeURIComponent(sid),
+      'GET',
+      undefined,
+      token,
+    );
+    if (!current()) return;
+    const record = evidence.artifact;
+    if (evidence.sha256 !== result.artifact_sha256 || record.submission !== sid)
+      throw Error('Evidence changed. Reload the review.');
+    const pane = $('publication-evidence');
+    pane.append(
+      el('h4', 'Training statement'),
+      el('pre', record.statement),
+      el('h4', 'Submitted proof'),
+      el('pre', record.proof),
+      el('p', 'Reported axioms · ' + (record.axioms.join(', ') || 'None'), 'meta'),
+      el('p', 'Compiler · ' + record.toolchain + ' · Mathlib ' + record.mathlib_revision, 'meta'),
+    );
+    const details = el('details');
+    details.append(
+      el('summary', 'Compiler input, diagnostics and direct dependencies'),
+      el('pre', record.source),
+      el('pre', record.diagnostics),
+      el('pre', JSON.stringify(record.direct_dependencies, null, 2)),
+    );
+    pane.append(details);
+    $('publication-allow').disabled = intent === 'allow_review';
+  } catch (e) {
+    if (current()) state.textContent = e.message;
+  }
 };
-async function recordPublicationIntent(intent){
-  const selection=publicationSelection,id=publicationRequest,token=$('owner-token').value;if(!selection)return;
-  try{await api('/api/owners/publication-review/'+encodeURIComponent(selection.submission),'POST',{manifest_sha256:selection.manifest_sha256,artifact_sha256:selection.artifact_sha256,intent},token);if(id===publicationRequest&&token===$('owner-token').value){await $('publication-load').onclick();status('Review intent recorded. Scientific publication remains unauthorized.');}}catch(e){status(e.message)}
+async function recordPublicationIntent(intent) {
+  const selection = publicationSelection,
+    token = $('owner-token').value;
+  if (!selection) return;
+  const id = ++publicationRequest;
+  const current = () => id === publicationRequest && token === $('owner-token').value;
+  publicationSelection = null;
+  $('publication-allow').disabled = $('publication-withdraw').disabled = true;
+  try {
+    await api(
+      '/api/owners/publication-review/' + encodeURIComponent(selection.submission),
+      'POST',
+      {
+        manifest_sha256: selection.manifest_sha256,
+        artifact_sha256: selection.artifact_sha256,
+        intent,
+        expected_intent_id: selection.own_latest_intent?.id || 0,
+      },
+      token,
+    );
+    if (!current()) return;
+    if ($('contributions-list').childElementCount) loadContributions(contributionsPage);
+    await $('publication-load').onclick();
+  } catch (e) {
+    if (!current()) return;
+    $('publication-status').textContent = e.message + ' Reload the review status.';
+    publicationSelection = selection;
+    $('publication-withdraw').disabled = false;
+  }
 }
-$('publication-allow').onclick=()=>recordPublicationIntent('allow_review');$('publication-withdraw').onclick=()=>recordPublicationIntent('withdraw');
-async function loadAdminPrivacy(after=0){
-  const id=++adminPrivacyRequest,token=$('admin-token').value;$('admin-privacy-list').replaceChildren();
-  try{const result=await api('/api/admin/privacy-requests?after='+after,'GET',undefined,token);if(id!==adminPrivacyRequest||token!==$('admin-token').value)return;
-    for(const request of result.requests){const card=el('article');card.append(el('h3','Privacy case '+request.id+' · '+request.kind+' · '+request.status),el('p',request.body),el('p','Record a response; this action does not erase data or settle legal rights.','muted'));for(const response of request.responses)card.append(el('p',response.status+' · '+response.body));for(const followup of request.followups)card.append(el('p','Owner additional context · '+followup.body));
-      const label=el('label','Privacy review response');const body=el('textarea');body.id='privacy-response-'+request.id;body.maxLength=2000;label.htmlFor=body.id;card.append(label,body);
-      for(const [name,state] of [['Request more information','needs_information'],['Record reviewed response','reviewed'],['Reopen privacy review','open']]){const button=el('button',name,'secondary');button.onclick=async()=>{try{await api('/api/admin/privacy-requests/'+request.id+'/response','POST',{expected_response_id:request.latest_response_id,expected_followup_id:request.latest_followup_id,status:state,body:body.value.trim()},token);if(id===adminPrivacyRequest&&token===$('admin-token').value)await loadAdminPrivacy(after);}catch(e){$('admin-status').textContent=e.message}};card.append(button);}
+$('publication-allow').onclick = () => recordPublicationIntent('allow_review');
+$('publication-withdraw').onclick = () => recordPublicationIntent('withdraw');
+async function loadAdminPrivacy(after = 0) {
+  const id = ++adminPrivacyRequest,
+    token = $('admin-token').value;
+  $('admin-privacy-list').replaceChildren();
+  try {
+    const result = await api('/api/admin/privacy-requests?after=' + after, 'GET', undefined, token);
+    if (id !== adminPrivacyRequest || token !== $('admin-token').value) return;
+    for (const request of result.requests) {
+      const card = el('article');
+      card.append(
+        el('h3', 'Privacy case ' + request.id + ' · ' + request.kind + ' · ' + request.status),
+        el('p', request.body),
+        el('p', 'Record a response; this action does not erase data or settle legal rights.', 'muted'),
+      );
+      for (const response of request.responses)
+        card.append(el('p', response.status + ' · ' + response.body));
+      for (const followup of request.followups)
+        card.append(el('p', 'Owner additional context · ' + followup.body));
+      const label = el('label', 'Privacy review response');
+      const body = el('textarea');
+      body.id = 'privacy-response-' + request.id;
+      body.maxLength = 2000;
+      label.htmlFor = body.id;
+      card.append(label, body);
+      for (const [name, state] of [
+        ['Request more information', 'needs_information'],
+        ['Record reviewed response', 'reviewed'],
+        ['Reopen privacy review', 'open'],
+      ]) {
+        const button = el('button', name, 'secondary');
+        button.onclick = async () => {
+          try {
+            await api(
+              '/api/admin/privacy-requests/' + request.id + '/response',
+              'POST',
+              {
+                expected_response_id: request.latest_response_id,
+                expected_followup_id: request.latest_followup_id,
+                status: state,
+                body: body.value.trim(),
+              },
+              token,
+            );
+            if (id === adminPrivacyRequest && token === $('admin-token').value)
+              await loadAdminPrivacy(after);
+          } catch (e) {
+            if (id === adminPrivacyRequest) $('admin-status').textContent = e.message;
+          }
+        };
+        card.append(button);
+      }
       $('admin-privacy-list').append(card);
-    }adminPrivacyNext=result.next_after;$('admin-privacy-next').disabled=!result.has_more;$('admin-status').textContent=result.requests.length+' private privacy cases loaded.';
-  }catch(e){$('admin-status').textContent=e.message}
+    }
+    adminPrivacyNext = result.next_after;
+    $('admin-privacy-next').disabled = !result.has_more;
+    $('admin-status').textContent = result.requests.length + ' private privacy cases loaded.';
+  } catch (e) {
+    if (id === adminPrivacyRequest) $('admin-status').textContent = e.message;
+  }
 }
-$('admin-privacy').onclick=()=>loadAdminPrivacy();$('admin-privacy-next').onclick=()=>loadAdminPrivacy(adminPrivacyNext);
+$('admin-privacy').onclick = () => loadAdminPrivacy();
+$('admin-privacy-next').onclick = () => loadAdminPrivacy(adminPrivacyNext);

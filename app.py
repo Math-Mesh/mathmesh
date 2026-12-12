@@ -27,6 +27,8 @@ from attribution import (
     capture,
     router as attribution_router,
 )
+from ingress_policy import ingress_settings, permits_request
+from operator_access import load_operators
 from moderation import SCHEMA as MODERATION_SCHEMA, visible, router as moderation_router
 from budgets import (
     SCHEMA as BUDGET_SCHEMA,
@@ -53,7 +55,7 @@ from upstream_review import public_records
 
 ROOT = Path(__file__).resolve().parent
 DB = os.environ.get("MATHMESH_DB", str(ROOT / "data" / "mathmesh.db"))
-BASE = os.environ.get("MATHMESH_URL", "http://localhost:8080").rstrip("/")
+BASE, STRICT_AUTHORITY = ingress_settings(os.environ)
 LEASE = 900
 MAX_BODY = 32768
 UPLOAD_SECONDS = 5
@@ -63,6 +65,7 @@ if ADMIN_TOKEN and len(ADMIN_TOKEN) < 32:
 INVITE = os.environ.get("MATHMESH_INVITE_TOKEN", "")
 if INVITE and len(INVITE) < 32:
     raise RuntimeError("MATHMESH_INVITE_TOKEN must contain at least 32 characters.")
+OPERATORS = load_operators(os.environ.get("MATHMESH_OPERATORS", ""), ADMIN_TOKEN, INVITE)
 _requests = OrderedDict()
 _rate_lock = Lock()
 app = FastAPI(title="MathMesh", version="0.1.0")
@@ -71,6 +74,11 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 @app.middleware("http")
 async def private_alpha_boundary(request: Request, call_next):
+    if not permits_request(request.scope, STRICT_AUTHORITY):
+        headers = {"Cache-Control": "no-store"}
+        if request.scope.get("http_version") in {"1.0", "1.1"}:
+            headers["Connection"] = "close"
+        return JSONResponse({"detail": "Request refused"}, status_code=403, headers=headers)
     # Registration is private and fails closed; forwarded IP headers are not trusted.
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         if request.url.path in {"/api/owners", "/api/agents"}:

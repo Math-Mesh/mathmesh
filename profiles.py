@@ -2,7 +2,7 @@
 
 import json
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 SCHEMA = """
@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS contribution_participants(
  agent TEXT NOT NULL REFERENCES agents(id), owner TEXT REFERENCES owners(id), role TEXT NOT NULL,
  PRIMARY KEY(submission,ordinal));
 CREATE INDEX IF NOT EXISTS participants_owner_role ON contribution_participants(owner,role,submission);
+CREATE INDEX IF NOT EXISTS participants_owner_submission ON contribution_participants(owner,submission);
 CREATE TRIGGER IF NOT EXISTS participants_no_update BEFORE UPDATE ON contribution_participants
  BEGIN SELECT RAISE(ABORT,'Contributor snapshots are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS participants_no_delete BEFORE DELETE ON contribution_participants
@@ -90,6 +91,123 @@ def research_summary(c, owner):
     }
 
 
+ROLES = ("proof_author", "research_reporter", "research_handoff", "subgoal_proposer")
+
+
+def original_snapshot(c, owner, row, digest):
+    # The owner index locates candidate records. The frozen manifest confirms the exact
+    # original agent and role at each ordinal, even after revocation or account linking.
+    indexed = [
+        tuple(p)
+        for p in c.execute(
+            """SELECT ordinal,agent,role FROM contribution_participants
+            WHERE submission=? AND owner=? ORDER BY ordinal""",
+            (row["submission"], owner),
+        )
+    ]
+    try:
+        manifest = json.loads(row["manifest"])
+        expected = [
+            (n, person["id"], person["role"])
+            for n, person in enumerate(manifest["contributors"])
+            if person["owner"] == owner
+        ]
+        roles = {role for _, _, role in expected}
+        if (
+            expected
+            and expected == indexed
+            and roles.issubset(ROLES)
+            and digest(row["manifest"]) == row["manifest_sha256"]
+            and manifest["submission"] == row["submission"]
+            and manifest["task"] == row["task_id"]
+            and manifest["pool"] == row["pool"]
+            and manifest["created"] == row["created"]
+        ):
+            return manifest, [role for role in ROLES if role in roles]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    raise HTTPException(409, "Contribution snapshot needs operator review")
+
+
+def artifact_available(row, manifest, digest):
+    if row["status"] != "verified" or not isinstance(row["artifact"], str):
+        return False
+    try:
+        archive = json.loads(row["artifact"])
+        return (
+            digest(row["artifact"]) == row["artifact_sha256"]
+            and archive["submission"] == row["submission"]
+            and row["proof_sha256"] == manifest["proof_sha256"] == archive["proof_sha256"]
+            and row["statement_sha256"]
+            == manifest["statement_sha256"]
+            == archive["statement_sha256"]
+        )
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
+def contribution_history(c, owner, after, limit, digest):
+    # A submission ID resolves to an immutable ordering key within this owner's history.
+    # Do not rely on hidden SQLite rowids, which can change during database maintenance.
+    before = None
+    if after != "0":
+        cursor = c.execute(
+            """SELECT m.created FROM contribution_manifests m
+            JOIN contribution_participants p ON p.submission=m.submission
+            WHERE p.owner=? AND m.submission=? LIMIT 1""",
+            (owner, after),
+        ).fetchone()
+        if cursor is None:
+            raise HTTPException(422, "Use the returned contribution cursor")
+        before = cursor["created"]
+
+    # Page distinct submissions before reading large manifest and archive records.
+    rows = c.execute(
+        """WITH page AS (
+          SELECT m.created,m.submission FROM contribution_manifests m
+          JOIN (SELECT DISTINCT submission FROM contribution_participants WHERE owner=?) p
+            ON p.submission=m.submission
+          WHERE ? IS NULL OR (m.created,m.submission)<(?,?)
+          ORDER BY m.created DESC,m.submission DESC LIMIT ?
+        )
+        SELECT page.submission,page.created,s.status,t.id AS task_id,t.title,t.pool,
+          m.manifest,m.sha256 AS manifest_sha256,a.artifact,a.sha256 AS artifact_sha256,
+          v.proof_sha256,v.statement_sha256,
+          CASE WHEN i.manifest_sha256=m.sha256 AND i.artifact_sha256=a.sha256
+            THEN i.intent END AS own_latest_intent
+        FROM page JOIN contribution_manifests m ON m.submission=page.submission
+        JOIN submissions s ON s.id=m.submission JOIN tasks t ON t.id=s.task
+        LEFT JOIN verification_events v ON v.submission=m.submission AND v.result='verified'
+        LEFT JOIN compiler_archives a ON a.submission=v.submission
+        LEFT JOIN publication_intents i ON i.id=(
+          SELECT id FROM publication_intents WHERE submission=m.submission AND owner=?
+          ORDER BY id DESC LIMIT 1)
+        ORDER BY page.created DESC,page.submission DESC""",
+        (owner, before, before, after, limit + 1, owner),
+    )
+    contributions = []
+    for row in rows:
+        manifest, roles = original_snapshot(c, owner, row, digest)
+        if len(contributions) == limit:
+            return {"contributions": contributions, "has_more": True, "next_after": after}
+        available = artifact_available(row, manifest, digest)
+        after = row["submission"]
+        contributions.append(
+            {
+                "submission": after,
+                "created": row["created"],
+                "status": row["status"],
+                "task_id": row["task_id"],
+                "pool": row["pool"],
+                "title": row["title"],
+                "roles": roles,
+                "artifact_available": available,
+                "own_latest_intent": row["own_latest_intent"] if available else None,
+            }
+        )
+    return {"contributions": contributions, "has_more": False, "next_after": after}
+
+
 def router(r):
     api = APIRouter()
 
@@ -103,6 +221,16 @@ def router(r):
             return research_summary(c, owner["id"]) | {
                 "hide_rankings": bool(preference and preference["hide_rankings"])
             }
+
+    @api.get("/api/owners/contributions")
+    def contributions(
+        after: str = Query(default="0", min_length=1, max_length=80),
+        limit: int = Query(default=10, ge=1, le=25),
+        authorization: str | None = Header(None),
+    ):
+        with r.db(read_only=True) as c:
+            owner = r.auth(c, authorization, "owners")
+            return contribution_history(c, owner["id"], after, limit, r.digest)
 
     @api.post("/api/owners/privacy")
     def privacy(data: Privacy, authorization: str | None = Header(None)):

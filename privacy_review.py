@@ -5,7 +5,8 @@ import json
 from typing import Annotated
 from fastapi import APIRouter, Header, Path, Query
 from pydantic import BaseModel, Field
-from moderation import operator_identity, audit_event
+from operator_access import operator_identity
+from moderation import audit_event
 
 NOTICE_VERSION = "2026-12-07-private-alpha-v1"
 NOTICE = {
@@ -58,6 +59,7 @@ class Acknowledge(BaseModel):
 
 
 class Intent(BaseModel):
+    expected_intent_id: int = Field(default=0, ge=0, le=9223372036854775807, strict=True)
     manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     artifact_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     intent: str = Field(pattern="^(allow_review|withdraw)$")
@@ -246,7 +248,7 @@ def router(r):
             )["n"]
             latest = r.one(
                 c,
-                "SELECT intent,manifest_sha256,artifact_sha256 FROM publication_intents WHERE submission=? AND owner=? ORDER BY id DESC LIMIT 1",
+                "SELECT id,intent,manifest_sha256,artifact_sha256 FROM publication_intents WHERE submission=? AND owner=? ORDER BY id DESC LIMIT 1",
                 (sid, owner["id"]),
             )
             if (
@@ -256,6 +258,14 @@ def router(r):
                 and latest["artifact_sha256"] == data.artifact_sha256
             ):
                 return {"recorded": True, "intent": data.intent, "publication_authorized": False}
+            # A delayed allow request must never undo a newer withdrawal.
+            # Exact retries above are harmless. Withdrawal remains unconditional.
+            if data.intent == "allow_review":
+                r.require(
+                    data.expected_intent_id == (latest["id"] if latest else 0),
+                    "Review intent changed. Reload before allowing review.",
+                    409,
+                )
             r.require(
                 count < 50 or data.intent == "withdraw",
                 "Publication intent review limit reached",
@@ -349,7 +359,7 @@ def router(r):
         limit: int = Query(10, ge=1, le=20),
         authorization: str | None = Header(None),
     ):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "privacy")
         with r.db() as c:
             result = requests(c, None, after, limit)
             audit_event(r, c, actor, "privacy_read")
@@ -384,7 +394,7 @@ def router(r):
 
     @api.post("/api/admin/privacy-requests/{rid}/response")
     def respond(rid: ID, data: Response, authorization: str | None = Header(None)):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "privacy")
         with r.db() as c:
             r.require(r.one(c, "SELECT 1 FROM privacy_requests WHERE id=?", (rid,)))
             latest = r.one(

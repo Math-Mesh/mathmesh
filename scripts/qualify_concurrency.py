@@ -16,6 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def qualify():
     with tempfile.TemporaryDirectory(prefix="mathmesh-load-") as directory:
         os.environ["MATHMESH_DB"] = str(Path(directory) / "pilot.db")
+        os.environ["MATHMESH_OPERATORS"] = ""
+        os.environ["MATHMESH_STRICT_ORIGIN"] = "0"
+        os.environ["MATHMESH_ADMIN_TOKEN"] = ""
         os.environ["MATHMESH_INVITE_TOKEN"] = "disposable-concurrency-qualification-invitation"
         import app as coordinator
         from fastapi.testclient import TestClient

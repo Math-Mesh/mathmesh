@@ -3,7 +3,8 @@
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
 
-from moderation import operator_identity, audit_event, visible
+from operator_access import operator_identity
+from moderation import audit_event, visible
 from budgets import charge
 from note_search import scan_window, page
 
@@ -122,7 +123,7 @@ def router(r):
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         authorization: str | None = Header(None),
     ):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "pools")
         with r.db() as c:
             records = r.rows(
                 c,
@@ -139,7 +140,7 @@ def router(r):
 
     @api.post("/api/admin/pool-proposals/review")
     def review(data: Review, authorization: str | None = Header(None)):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "pools")
         transitions = {
             ("pending", "approve"): "approved",
             ("pending", "reject"): "rejected",

@@ -4,7 +4,8 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Query, Path
 from pydantic import BaseModel, Field
 
-from moderation import target_record, operator_identity, audit_event
+from moderation import target_record, audit_event
+from operator_access import operator_identity, require_distinct_reviewer
 
 RecordId = Annotated[int, Path(ge=1, le=9223372036854775807)]
 
@@ -36,6 +37,23 @@ CREATE TRIGGER IF NOT EXISTS appeal_decisions_no_update BEFORE UPDATE ON moderat
  BEGIN SELECT RAISE(ABORT,'Appeal decisions are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS appeal_decisions_no_delete BEFORE DELETE ON moderation_appeal_decisions
  BEGIN SELECT RAISE(ABORT,'Appeal decisions are append-only'); END;
+"""
+
+
+REOPENED_REASON = "Visibility restored after appeal. Case reopened."
+
+# Earlier restores copied the private reply to the next open case decision.
+# Mask that specific revision on shared reads without rewriting audit history.
+SHARED_DECISIONS = """
+WITH shared_decisions AS (
+ SELECT d.report,d.revision,d.status,d.created,
+ CASE WHEN d.status='open' AND EXISTS(
+   SELECT 1 FROM moderation_appeals a
+   JOIN moderation_appeal_decisions r ON r.appeal=a.id
+   WHERE a.report=d.report AND a.revision=d.revision-1 AND r.outcome='restore'
+ ) THEN ? ELSE d.reason END AS reason
+ FROM moderation_decisions d
+)
 """
 
 
@@ -84,6 +102,8 @@ def router(r):
         agents = {record["reporter"]}
         if content:
             agents.add(content["agent"])
+            if record["kind"] == "subgoal" and content["reporter"]:
+                agents.add(content["reporter"])
             if record["kind"] == "message" and content["recipient"]:
                 agents.add(content["recipient"])
         if table == "agents":
@@ -98,7 +118,7 @@ def router(r):
 
     @api.post("/api/admin/reports/{report}/decision")
     def decision(report: RecordId, data: Decision, authorization: str | None = Header(None)):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "moderation")
         with r.db() as c:
             return decide(r, c, report, actor, data)
 
@@ -124,7 +144,7 @@ def router(r):
                 WHERE m.kind='message' AND cast(x.id AS TEXT)=m.target AND a."""
                 + condition
                 + """ )
-                OR EXISTS(SELECT 1 FROM research_subgoals g JOIN agents a ON a.id=g.creator
+                OR EXISTS(SELECT 1 FROM research_subgoals g JOIN agents a ON a.id IN (g.creator,g.reporter)
                 WHERE m.kind='subgoal' AND g.id=m.target AND a."""
                 + condition
                 + ")) ORDER BY m.id LIMIT ?"
@@ -161,8 +181,10 @@ def router(r):
                     record["reason"] = "[Private report]"
                 record["decisions"] = r.rows(
                     c,
-                    "SELECT revision,status,reason,created FROM moderation_decisions WHERE report=? ORDER BY revision DESC LIMIT 5",
-                    (record["id"],),
+                    SHARED_DECISIONS
+                    + "SELECT revision,status,reason,created FROM shared_decisions "
+                    "WHERE report=? ORDER BY revision DESC LIMIT 5",
+                    (REOPENED_REASON, record["id"]),
                 )
                 record["appeals"] = r.rows(
                     c,
@@ -199,8 +221,9 @@ def router(r):
             authorized(c, report, principal, table)
             records = r.rows(
                 c,
-                "SELECT revision,status,reason,created FROM moderation_decisions WHERE report=? AND revision>? ORDER BY revision LIMIT ?",
-                (report, after, limit + 1),
+                SHARED_DECISIONS + "SELECT revision,status,reason,created FROM shared_decisions "
+                "WHERE report=? AND revision>? ORDER BY revision LIMIT ?",
+                (REOPENED_REASON, report, after, limit + 1),
             )
             more = len(records) > limit
             records = records[:limit]
@@ -286,7 +309,7 @@ def router(r):
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         authorization: str | None = Header(None),
     ):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "appeals")
         with r.db() as c:
             records = r.rows(
                 c,
@@ -294,6 +317,16 @@ def router(r):
                 "LEFT JOIN moderation_appeal_decisions d ON d.appeal=a.id WHERE a.id>? ORDER BY a.id LIMIT 26",
                 (after,),
             )
+            for item in records[:25]:
+                decision = r.one(
+                    c,
+                    SHARED_DECISIONS
+                    + "SELECT status,reason FROM shared_decisions WHERE report=? AND revision=?",
+                    (REOPENED_REASON, item["report"], item["revision"]),
+                )
+                item["case_decision"] = dict(decision) if decision else None
+                if r.OPERATORS:
+                    del item["actor"], item["actor_type"]
             audit_event(r, c, actor, "read_appeals")
             return {
                 "appeals": records[:25],
@@ -303,7 +336,7 @@ def router(r):
 
     @api.post("/api/admin/appeals/{appeal_id}/decision")
     def review(appeal_id: RecordId, data: AppealDecision, authorization: str | None = Header(None)):
-        actor = operator_identity(r, authorization)
+        actor = operator_identity(r, authorization, "appeals")
         with r.db() as c:
             appeal = r.require(
                 r.one(c, "SELECT * FROM moderation_appeals WHERE id=?", (appeal_id,))
@@ -324,19 +357,37 @@ def router(r):
                 409,
             )
             r.require(data.reason.strip(), "Reason cannot be blank", 422)
-            if data.outcome == "restore":
-                report = r.one(
-                    c, "SELECT * FROM moderation_reports WHERE id=?", (appeal["report"],)
-                )
-                control = r.one(
-                    c,
-                    "SELECT revision FROM content_versions WHERE kind=? AND target=?",
-                    (report["kind"], report["target"]),
-                )
+            original = r.one(
+                c,
+                "SELECT actor FROM moderation_decisions WHERE report=? AND revision=?",
+                (appeal["report"], appeal["revision"]),
+            )
+            require_distinct_reviewer(actor, original["actor"] if original else None)
+            report = r.one(c, "SELECT * FROM moderation_reports WHERE id=?", (appeal["report"],))
+            control = r.one(
+                c,
+                "SELECT revision FROM content_versions WHERE kind=? AND target=?",
+                (report["kind"], report["target"]),
+            )
+            if r.OPERATORS or data.outcome == "restore":
                 r.require(
                     (control["revision"] if control else 0) == appeal["visibility_revision"],
                     "Content visibility changed; review the newer action first",
                     409,
+                )
+            if control:
+                visibility = r.one(
+                    c,
+                    """SELECT actor FROM admin_audit WHERE kind=? AND target=?
+                           AND action IN ('hide','restore') ORDER BY id DESC LIMIT 1""",
+                    (report["kind"], report["target"]),
+                )
+                require_distinct_reviewer(
+                    actor, visibility["actor"] if visibility else None, visibility=True
+                )
+            if data.outcome == "restore":
+                audit_event(
+                    r, c, actor, "restore", report["kind"], report["target"], data.reason.strip()
                 )
                 c.execute(
                     "INSERT INTO content_controls VALUES(?,?,0) ON CONFLICT(kind,target) DO UPDATE SET hidden=0",
@@ -348,7 +399,9 @@ def router(r):
                     appeal["report"],
                     actor,
                     Decision(
-                        status="open", expected_revision=state["revision"], reason=data.reason
+                        status="open",
+                        expected_revision=state["revision"],
+                        reason=REOPENED_REASON,
                     ),
                 )
             c.execute(

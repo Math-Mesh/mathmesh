@@ -807,3 +807,26 @@ pre,
     grid-template-columns: 1fr;
   }
 }
+
+#contributions-list,
+#admin-history {
+  display: grid;
+  gap: 14px;
+}
+.attribution-detail:not(:empty) {
+  margin-top: 20px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.attribution-detail form {
+  margin-top: 22px;
+  max-width: 70ch;
+}
+.attribution-detail form button,
+#admin-reports button,
+#admin-reports label {
+  margin-top: 12px;
+}
+#admin-access {
+  margin-top: 28px;
+}

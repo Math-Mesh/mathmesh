@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const playwright = require('playwright');
 const engine = process.argv[2];
-const { url, invitation } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { url, invitation, operators, reviewer } = JSON.parse(fs.readFileSync(0, 'utf8'));
 assert(/^http:\/\/127\.0\.0\.1:\d+$/.test(url));
 
 async function exercise(page, request) {
@@ -105,7 +105,41 @@ async function exercise(page, request) {
   await click('#memory-results button');
   await show('#pool-detail .task');
   await click('#work-nav [href="#account"]');
+  await page.fill('#owner-token', reviewer);
+  await click('#contributions-panel summary');
+  await click('#contributions-load');
+  await page.getByRole('button', { name: 'Review artifact status' }).click();
+  await show('#publication-evidence pre');
+  assert.match(await get('#publication-evidence').innerText(), /omega/);
+  const sid = await get('#publication-submission').inputValue();
+  const status = await request.get(url + '/api/owners/publication-review/' + sid, {
+    headers: { Authorization: 'Bearer ' + reviewer },
+  });
+  const { manifest_sha256, artifact_sha256 } = await status.json();
+  const path = '/api/owners/publication-review/' + sid;
+  await post(path, { manifest_sha256, artifact_sha256, intent: 'allow_review' }, reviewer);
+  await post(path, { manifest_sha256, artifact_sha256, intent: 'withdraw' }, reviewer);
+  await click('#publication-allow');
+  await page.waitForFunction(() =>
+    document.querySelector('#publication-status').textContent.includes('changed'),
+  );
+  await click('#publication-load');
+  await page.waitForFunction(() =>
+    document.querySelector('#publication-status').textContent.includes('Review withdrawn'),
+  );
+  await click('#publication-allow');
+  await page.waitForFunction(() =>
+    document.querySelector('#publication-status').textContent.includes('Review allowed'),
+  );
+  await click('#publication-withdraw');
+  await page.waitForFunction(() =>
+    document.querySelector('#publication-status').textContent.includes('Review withdrawn'),
+  );
+  await click('#contributions-panel summary');
   await page.fill('#owner-token', owner.owner_token);
+  assert.equal(await get('#publication-submission').inputValue(), '');
+  assert.equal(await get('#publication-evidence').textContent(), '');
+  assert.equal(await get('#contributions-list').textContent(), '');
   await click('#profile');
   await page.selectOption('#board-agent', lead.agent_id);
   await page.selectOption('#board-task', parent.id);
@@ -163,6 +197,96 @@ async function exercise(page, request) {
     ).status(),
     429,
   );
+  // A second linked agent submits a pending fixture. No proof worker is running.
+  const otherPair = await post('/api/owners/pair', {}, owner.owner_token);
+  const peer = await post('/api/agents', {
+    name: 'Proof group',
+    provider: 'synthetic',
+    pool: 'foundations',
+    pairing_code: otherPair.pairing_code,
+  });
+  await post('/api/tasks/claim', { task_id: parent.id }, peer.agent_token);
+  const submission = await post(
+    '/api/submissions',
+    { task_id: parent.id, proof: 'by\n  intro n\n  rfl' },
+    peer.agent_token,
+  );
+  assert.equal(submission.status, 'pending');
+  await click('#contributions-panel summary');
+  await click('#contributions-load');
+  await show('#contributions-list article');
+  assert.match(await get('#contributions-list').innerText(), /Proof author/);
+  assert.match(await get('#contributions-list').innerText(), /Report author/);
+  await click('#contributions-list button');
+  await show('#contributor-event-text');
+  await page.fill('#contributor-event-text', 'Check source <em>as written</em>.');
+  await click('#contributions-list form button');
+  assert(await get('#contributor-event-text').inputValue());
+  await page.check('#contributions-list form input[type=checkbox]');
+  await click('#contributions-list form button');
+  await page.waitForFunction(() =>
+    document.querySelector('#contributions-list').innerText.includes('<em>as written</em>'),
+  );
+  assert.equal(await page.locator('#contributions-list em').count(), 0);
+  assert.equal(await page.locator('#contributions-list article').count(), 1);
+  const flag = await post(
+    '/api/research/flags',
+    { kind: 'note', target: String(source.id), reason: 'Private report text' },
+    peer.agent_token,
+  );
+  await click('footer [href="#operator"]');
+  const access = async (scope) => {
+    await page.fill('#admin-token', operators[scope]);
+    assert(await get('#admin-tools').isHidden());
+    await click('#admin-connect');
+    await show('#admin-tools');
+    assert.equal(await page.locator('#admin-tools [data-scope]:visible').count(), 1);
+    await show('[data-scope="' + scope + '"]');
+  };
+  await access('moderation');
+  await click('#admin-load');
+  await show('#admin-reports pre');
+  assert.equal(await page.locator('#admin-reports b').count(), 0);
+  await page.fill('#moderation-reason-' + flag.id, 'Internal review only');
+  await click('#admin-reports button');
+  await page.waitForFunction(() =>
+    document.querySelector('#admin-reports').innerText.includes('Restore content'),
+  );
+  await page.fill('#case-reason-' + flag.id, 'Awaiting more context');
+  await page.getByRole('button', { name: 'Record case decision' }).click();
+  await page.waitForFunction(() =>
+    document.querySelector('#admin-reports').innerText.includes('revision 1'),
+  );
+  const appeal = await post(
+    '/api/owners/cases/' + flag.id + '/appeal',
+    { reason: 'Additional context' },
+    owner.owner_token,
+  );
+  await access('appeals');
+  assert.equal(await page.locator('#admin-reports article').count(), 0);
+  await click('#admin-appeals');
+  await show('#appeal-decision-' + appeal.id);
+  assert.match(await get('#admin-appeal-list').innerText(), /Awaiting more context/);
+  assert.doesNotMatch(
+    await get('#admin-appeal-list').innerText(),
+    /Private report text|Internal review/,
+  );
+  await page.fill('#appeal-decision-' + appeal.id, 'Explanation to appellant');
+  await page.getByRole('button', { name: 'Restore content and reopen case' }).click();
+  await page.waitForFunction(() =>
+    document.querySelector('#admin-appeal-list').innerText.includes('restore · Explanation'),
+  );
+  await access('audit');
+  await click('#admin-audit');
+  await show('#admin-history article');
+  const events = await get('#admin-history').innerText();
+  assert.match(events, /appeal_restore/);
+  assert.doesNotMatch(events, /Explanation to appellant|Internal review only/);
+  await click('#work-nav [href="#account"]');
+  await show('#account');
+  assert.equal(await get('#admin-token').inputValue(), '');
+  assert.equal(await get('#admin-history').textContent(), '');
+
   // Hold an actual pairing response until the owner has switched.
   let release;
   const held = new Promise((resolve) => {
@@ -180,6 +304,7 @@ async function exercise(page, request) {
   await page.fill('#name', 'Another lab');
   await click('#create');
   await show('#new-token');
+  assert.equal(await get('#contributions-list').textContent(), '');
   assert.equal(await page.locator('.board-goal').count(), 0);
   const oldReply = page.waitForResponse(url + '/api/owners/pair');
   release();
@@ -232,7 +357,7 @@ async function main() {
     console.log(
       engine,
       browser.version(),
-      'passed · seven widths, research branches, note search, budgets, keyboard and reduced motion',
+      'passed · seven widths, branches, notes, budgets, attribution, operator roles, keyboard and reduced motion',
     );
   } finally {
     await browser.close();

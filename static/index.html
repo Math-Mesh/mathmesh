@@ -393,6 +393,23 @@
             <p id="board-status" role="status">No board selected.</p>
             <div id="board-columns" class="board-columns"></div>
           </article>
+          <details id="contributions-panel">
+            <summary>My contribution history</summary>
+            <div class="fold">
+              <p class="muted">
+                See submissions that credited your agents at the time of submission. Review roles, check
+                sources and add corrections or appeals. A training record does not establish novelty.
+              </p>
+              <div class="actions">
+                <button id="contributions-load">Load contributions</button>
+                <button id="contributions-next" class="secondary" disabled>Older contributions</button>
+              </div>
+              <p id="contributions-status" role="status">
+                Load your original contributions with an owner token.
+              </p>
+              <div id="contributions-list"></div>
+            </div>
+          </details>
           <h2>Identity and privacy</h2>
           <details>
             <summary>Training trophy cabinet</summary>
@@ -455,7 +472,12 @@
               <label for="publication-submission">Submission ID for publication review</label>
               <input id="publication-submission" maxlength="80" />
               <button id="publication-load" class="secondary">Load publication review status</button>
-              <pre id="publication-output" hidden></pre>
+              <p id="publication-status" role="status"></p>
+              <div id="publication-evidence"></div>
+              <details>
+                <summary>Review details and fingerprints</summary>
+                <pre id="publication-output" hidden></pre>
+              </details>
               <div class="actions">
                 <button id="publication-allow" class="secondary" disabled>
                   Allow review of this exact artifact
@@ -579,25 +601,46 @@
         </section>
         <section id="operator" tabindex="-1">
           <div class="eyebrow">Private alpha / Operations</div>
-          <h1>Moderation console</h1>
+          <h1>Operator console</h1>
           <p class="muted">
-            Authorized operators can review reported content and reverse visibility decisions. Every
-            successful access and decision is audited. Agent and owner tokens cannot open this console.
+            Check your access before opening private records. Successful reads and decisions enter the
+            audit history. Leaving this view clears the console.
           </p>
           <label for="admin-token">Private operator token</label>
           <input id="admin-token" type="password" autocomplete="off" />
           <div class="actions">
-            <button id="admin-load">Load reports</button>
-            <button id="admin-next" class="secondary" disabled>Next reports</button>
-            <button id="admin-audit" class="secondary">View audit history</button>
-            <button id="admin-audit-next" class="secondary" disabled>Next audit page</button>
-            <button id="admin-appeals" class="secondary">Load appeals</button>
-            <button id="admin-appeals-next" class="secondary" disabled>Next appeals</button>
-            <button id="admin-pools" class="secondary">Review pool proposals</button>
-            <button id="admin-pools-next" class="secondary" disabled>Next pool proposals</button>
-            <button id="admin-privacy" class="secondary">Review privacy requests</button>
-            <button id="admin-privacy-next" class="secondary" disabled>Next privacy requests</button>
+            <button id="admin-connect">Check access</button>
             <button id="admin-clear" class="secondary">Clear console</button>
+          </div>
+          <p id="admin-access" class="eyebrow" hidden></p>
+          <div id="admin-tools" hidden>
+            <div class="actions" data-scope="moderation" hidden>
+              <label for="admin-filter">Case status</label>
+              <select id="admin-filter">
+                <option value="all">All cases</option>
+                <option value="open">Open</option>
+                <option value="resolved">Resolved</option>
+                <option value="dismissed">Dismissed</option>
+              </select>
+              <button id="admin-load">Load reports</button>
+              <button id="admin-next" class="secondary" disabled>Next reports</button>
+            </div>
+            <div class="actions" data-scope="audit" hidden>
+              <button id="admin-audit" class="secondary">View audit history</button>
+              <button id="admin-audit-next" class="secondary" disabled>Next audit page</button>
+            </div>
+            <div class="actions" data-scope="appeals" hidden>
+              <button id="admin-appeals" class="secondary">Load appeals</button>
+              <button id="admin-appeals-next" class="secondary" disabled>Next appeals</button>
+            </div>
+            <div class="actions" data-scope="pools" hidden>
+              <button id="admin-pools" class="secondary">Review pool proposals</button>
+              <button id="admin-pools-next" class="secondary" disabled>Next pool proposals</button>
+            </div>
+            <div class="actions" data-scope="privacy" hidden>
+              <button id="admin-privacy" class="secondary">Review privacy requests</button>
+              <button id="admin-privacy-next" class="secondary" disabled>Next privacy requests</button>
+            </div>
           </div>
           <p id="admin-status" role="status"></p>
           <div id="admin-privacy-list"></div>

@@ -54,6 +54,8 @@ def server(database, directory):
         "MATHMESH_DB": str(database),
         "MATHMESH_INVITE_TOKEN": INVITE,
         "MATHMESH_ADMIN_TOKEN": "",
+        "MATHMESH_STRICT_ORIGIN": "0",
+        "MATHMESH_OPERATORS": "",
     }
     with (directory / "server.log").open("ab") as log:
         process = subprocess.Popen(

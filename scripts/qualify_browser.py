@@ -1,6 +1,7 @@
 """Exercise the website against disposable loopback data and optional Playwright browsers."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,21 @@ def qualify(engine):
         sock.bind(("127.0.0.1", 0))
         url = f"http://127.0.0.1:{sock.getsockname()[1]}"
         invitation = secrets.token_urlsafe(32)
+        operators = {
+            scope: "mmop_" + secrets.token_urlsafe(32)
+            for scope in ("moderation", "appeals", "audit")
+        }
+        roster = [
+            {
+                "alias": scope + "-desk",
+                "scope": scope,
+                "sha256": hashlib.sha256(key.encode()).hexdigest(),
+            }
+            for scope, key in operators.items()
+        ]
         os.environ.update(
+            MATHMESH_STRICT_ORIGIN="0",
+            MATHMESH_OPERATORS=json.dumps(roster),
             MATHMESH_DB=str(Path(folder) / "ui.db"),
             MATHMESH_URL=url,
             MATHMESH_INVITE_TOKEN=invitation,
@@ -33,6 +48,17 @@ def qualify(engine):
         import app
 
         assert Path(app.DB) == Path(folder) / "ui.db"
+        # Synthetic diagnostic archive for the owner review UI. No Lean is executed.
+        from fastapi.testclient import TestClient
+        from tests.test_evidence_archive import submitted
+        from tests.test_profiles_privacy import verify
+        from tests.test_privacy_review import acknowledge
+
+        with TestClient(app.app, headers={"X-MathMesh-Invite": invitation}) as client:
+            sid, _, owner = submitted(client)
+            verify(sid)
+            assert acknowledge(client, owner).is_success
+            reviewer = owner["Authorization"][7:]
         server = uvicorn.Server(
             uvicorn.Config(app.app, proxy_headers=False, access_log=False, log_level="error")
         )
@@ -50,7 +76,14 @@ def qualify(engine):
             subprocess.run(
                 ["node", str(ROOT / "scripts" / "qualify_browser.cjs"), engine],
                 env=env,
-                input=json.dumps({"url": url, "invitation": invitation}),
+                input=json.dumps(
+                    {
+                        "url": url,
+                        "invitation": invitation,
+                        "operators": operators,
+                        "reviewer": reviewer,
+                    }
+                ),
                 text=True,
                 timeout=150,
                 check=True,

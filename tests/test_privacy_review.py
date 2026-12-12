@@ -280,3 +280,41 @@ def test_owner_followup_replay_scope_stale_operator_review_and_export(client, mo
     with coordinator.db() as c:
         with pytest.raises(sqlite3.IntegrityError):
             c.execute("DELETE FROM privacy_followups")
+
+
+def test_delayed_allow_request_does_not_reverse_withdrawal(client):
+    sid, _, owner = submitted(client)
+    verify(sid)
+    assert acknowledge(client, owner).is_success
+    path = "/api/owners/publication-review/" + sid
+
+    def read():
+        return client.get(path, headers=owner).json()
+
+    status = read()
+
+    def save(intent, expected=0):
+        return client.post(
+            path,
+            headers=owner,
+            json={
+                "intent": intent,
+                "manifest_sha256": status["manifest_sha256"],
+                "artifact_sha256": status["artifact_sha256"],
+                "expected_intent_id": expected,
+            },
+        )
+
+    assert save("allow_review").is_success
+    old = read()["own_latest_intent"]["id"]
+    assert save("withdraw").is_success
+    assert save("allow_review").status_code == 409
+    assert save("allow_review", old).status_code == 409
+    current = read()
+    assert (
+        not current["eligible_for_review"] and current["own_latest_intent"]["intent"] == "withdraw"
+    )
+    assert save("allow_review", current["own_latest_intent"]["id"]).is_success
+    assert read()["eligible_for_review"]
+    assert save("withdraw", old).is_success
+    assert not read()["eligible_for_review"]

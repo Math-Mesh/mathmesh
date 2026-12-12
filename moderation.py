@@ -1,8 +1,8 @@
 """Separate operator authority, reversible visibility controls and private abuse reports."""
 
-import secrets
+from operator_access import authenticate, operator_identity
 
-from fastapi import APIRouter, Header, Query, HTTPException
+from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
 
 SCHEMA = """
@@ -19,9 +19,11 @@ CREATE TABLE IF NOT EXISTS moderation_reports(
  id INTEGER PRIMARY KEY AUTOINCREMENT, reporter TEXT NOT NULL REFERENCES agents(id),
  kind TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS reports_agent_time ON moderation_reports(reporter,created);
+CREATE INDEX IF NOT EXISTS reports_target ON moderation_reports(kind,target);
 CREATE TABLE IF NOT EXISTS admin_audit(
  id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL,
  kind TEXT NOT NULL, target TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS audit_target ON admin_audit(kind,target,id);
 CREATE TRIGGER IF NOT EXISTS admin_audit_no_update BEFORE UPDATE ON admin_audit
  BEGIN SELECT RAISE(ABORT,'Operator audit is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS admin_audit_no_delete BEFORE DELETE ON admin_audit
@@ -36,7 +38,8 @@ class Target(BaseModel):
 
 
 class Decision(Target):
-    hidden: bool
+    hidden: bool = Field(strict=True)
+    expected_revision: int | None = Field(default=None, ge=0, strict=True)
 
 
 def visible(alias, kind):
@@ -56,21 +59,8 @@ def target_record(c, kind, target):
     elif kind == "message":
         query = "SELECT pool,body,agent,recipient FROM research_messages WHERE cast(id AS TEXT)=?"
     else:
-        query = "SELECT t.pool,g.creator AS agent,g.title || char(10) || g.description || char(10) || coalesce(g.report,'') AS body FROM research_subgoals g JOIN tasks t ON t.id=g.parent WHERE g.id=?"
+        query = "SELECT t.pool,g.creator AS agent,g.reporter,g.title || char(10) || g.description || char(10) || coalesce(g.report,'') AS body FROM research_subgoals g JOIN tasks t ON t.id=g.parent WHERE g.id=?"
     return c.execute(query, (target,)).fetchone()
-
-
-def operator_identity(r, authorization):
-    configured = r.ADMIN_TOKEN
-    if not configured:
-        raise HTTPException(503, "Operator console is disabled")
-    supplied = authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
-    r.require(
-        secrets.compare_digest(configured.encode(), supplied.encode()),
-        "Operator token required",
-        401,
-    )
-    return "operator-" + r.digest(configured)[:12]
 
 
 def audit_event(r, c, actor, action, kind="", target="", reason=""):
@@ -80,11 +70,22 @@ def audit_event(r, c, actor, action, kind="", target="", reason=""):
     )
 
 
+def visibility_revision(c, kind, target):
+    row = c.execute(
+        "SELECT revision FROM content_versions WHERE kind=? AND target=?", (kind, target)
+    ).fetchone()
+    return row[0] if row else 0
+
+
 def router(r):
     api = APIRouter()
 
-    def admin(authorization):
-        return operator_identity(r, authorization)
+    @api.get("/api/admin/access")
+    def access(authorization: str | None = Header(None)):
+        actor, scopes = authenticate(r, authorization)
+        with r.db() as c:
+            audit_event(r, c, actor, "read_access")
+            return {"mode": "named" if r.OPERATORS else "single", "scopes": scopes}
 
     def audit(c, actor, action, kind="", target="", reason=""):
         return audit_event(r, c, actor, action, kind, target, reason)
@@ -117,7 +118,7 @@ def router(r):
         status: str = Query(default="all", pattern="^(all|open|resolved|dismissed)$"),
         authorization: str | None = Header(None),
     ):
-        actor = admin(authorization)
+        actor = operator_identity(r, authorization, "moderation")
         with r.db() as c:
             items = r.rows(
                 c,
@@ -136,6 +137,7 @@ def router(r):
                     (item["kind"], item["target"]),
                 )
                 item["hidden"] = bool(control and control["hidden"])
+                item["visibility_revision"] = visibility_revision(c, item["kind"], item["target"])
             audit(c, actor, "read_reports")
             return {
                 "reports": items,
@@ -145,9 +147,23 @@ def router(r):
 
     @api.post("/api/admin/moderation")
     def moderate(data: Decision, authorization: str | None = Header(None)):
-        actor = admin(authorization)
+        actor = operator_identity(r, authorization, "moderation")
         with r.db() as c:
             r.require(target_record(c, data.kind, data.target))
+            if r.OPERATORS:
+                r.require(
+                    r.one(
+                        c,
+                        "SELECT 1 FROM moderation_reports WHERE kind=? AND target=?",
+                        (data.kind, data.target),
+                    )
+                )
+            if r.OPERATORS or data.expected_revision is not None:
+                r.require(
+                    data.expected_revision == visibility_revision(c, data.kind, data.target),
+                    "Visibility changed. Reload the report before deciding.",
+                    409,
+                )
             r.require(data.reason.strip(), "Reason cannot be blank", 422)
             c.execute(
                 "INSERT INTO content_controls VALUES(?,?,?) ON CONFLICT(kind,target) "
@@ -172,15 +188,26 @@ def router(r):
 
     @api.get("/api/admin/audit")
     def history(
+        through: int | None = Query(default=None, ge=0, le=9223372036854775807),
         after: int = Query(default=0, ge=0, le=9223372036854775807),
         authorization: str | None = Header(None),
     ):
-        actor = admin(authorization)
+        actor = operator_identity(r, authorization, "audit")
         with r.db() as c:
-            items = r.rows(c, "SELECT * FROM admin_audit WHERE id>? ORDER BY id LIMIT 51", (after,))
+            latest = c.execute("SELECT coalesce(max(id),0) FROM admin_audit").fetchone()[0]
+            end = min(latest, through) if through is not None else latest
+            items = r.rows(
+                c,
+                "SELECT * FROM admin_audit WHERE id>? AND id<=? ORDER BY id LIMIT 51",
+                (after, end),
+            )
+            if r.OPERATORS:
+                for item in items:
+                    del item["target"], item["reason"]
             audit(c, actor, "read_audit")
             return {
                 "events": items[:50],
+                "through": end,
                 "has_more": len(items) > 50,
                 "next_after": items[min(50, len(items)) - 1]["id"] if items else after,
             }

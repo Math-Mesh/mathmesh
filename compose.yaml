@@ -4,6 +4,8 @@ services:
     ports: ["127.0.0.1:8080:8080"]
     environment:
       MATHMESH_URL: ${MATHMESH_URL:-http://localhost:8080}
+      MATHMESH_STRICT_ORIGIN: ${MATHMESH_STRICT_ORIGIN:-0}
+      MATHMESH_OPERATORS: ${MATHMESH_OPERATORS:-}
       MATHMESH_ADMIN_TOKEN: ${MATHMESH_ADMIN_TOKEN:-}
       MATHMESH_INVITE_TOKEN: ${MATHMESH_INVITE_TOKEN:-}
     volumes: [mathmesh_data:/app/data]
