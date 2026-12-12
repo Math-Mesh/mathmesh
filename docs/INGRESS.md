@@ -31,3 +31,11 @@ The Compose health check can send a direct `GET /health` to `127.0.0.1:8080` fro
 4. On approved infrastructure, verify browser registration, authenticated SDK traffic, redirects, certificate renewal, health checks, application restarts and rejection of wrong authorities. Never route proof workers, recovery material or the separate worker gateway through this listener.
 
 [In-process tests](../tests/test_ingress_policy.py) exercise configuration, authority normalization, browser and SDK requests, early refusal and the local health exception with synthetic data. They cannot qualify a TLS terminator, deployment firewall, proxy configuration, browser policy on a real origin or DNS. See [private deployment preparation](../deploy/README.md) and the [release checklist](RELEASE_CHECKLIST.md).
+
+## Local TLS rehearsal
+
+With the pinned development dependencies installed, run `python scripts/qualify_tls.py` on a POSIX host. The [trial](../scripts/qualify_tls.py) creates a temporary CA and a short-lived certificate, then binds only an ephemeral IPv4 loopback port. A synthetic SDK participant registers and reads its budget. A separate read-only MCP process reads the same budget. Both clients repeat the authenticated read after the coordinator restarts on the same database.
+
+The trial also requires rejection of the wrong CA, mismatched hostname, untrusted default connection, incorrect request authority, foreign or opaque browser origin and missing invitation. It checks the advertised addresses, database integrity and temporary file cleanup. CI runs this separately from the HTTP fault drill. No certificate is installed globally.
+
+The test uses direct Uvicorn HTTPS. It leaves real gateway routing, renewal, log handling, external participants and the worker channel unqualified.

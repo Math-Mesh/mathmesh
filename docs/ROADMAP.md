@@ -47,3 +47,7 @@ The Cyberbloom homepage links to the catalogue, lemma library, pools, activity a
 ## December 12 review and pilot safeguards
 
 A local SDK and MCP session now tests delegation, retries, attribution and revocation across a restart. Owners can find contributions and inspect archived proofs before recording review intent. The private pilot also supports scoped operators, separate appeal credentials, an opt-in HTTPS origin check, dispatch allowances and a read-only recovery comparison. Next gates include reviewer staffing, participant and rights approval, an independent replay source for recovery, real agent hosts and isolated verification capacity. See the [gate table](PRE_HOSTING_GATES.md) for evidence boundaries.
+
+## December 12 private client transport
+
+The [SDK](SDK.md#private-https-trust) and [MCP bridge](MCP.md#private-certificates) now support a client-specific private CA. The [repeatable local TLS trial](INGRESS.md#local-tls-rehearsal) covers authenticated requests across a coordinator restart. Actual proxy behavior, certificate custody and renewal still require approved infrastructure.
