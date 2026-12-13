@@ -59,3 +59,7 @@ The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compa
 ## December 12 image review
 
 [Coordinator and worker scans](IMAGE_REVIEW.md) now cover the final filesystem and inherited layers. The runtime images apply available distribution upgrades. The worker uses a separate build stage for Git, curl and the library cache preparation tools. The trusted fixture job tests the pinned compiler and Mathlib in the resulting image. Findings remain subject to private review, remediation and a new scan of the selected release artifact.
+
+## December 13 advisory review
+
+The [offline review tool](IMAGE_REVIEW.md#offline-advisory-comparison) reconciles the two image views with signed Ubuntu indexes, Canonical's source-package status and the CISA catalog. Keep case details private. Independent applicability decisions, follow-up on unfixed packages and a fresh review of the actual release digest remain open.

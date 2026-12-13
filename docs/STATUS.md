@@ -1,6 +1,10 @@
 # Verified development status
 
-Updated December 12, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+Updated December 13, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+
+## December 13 vendor review
+
+The [private advisory comparison](IMAGE_REVIEW.md#offline-advisory-comparison) preserves the original image evidence while identifying vendor dispositions for each source package, release and version. Review remains open. The draft PR carries the current automated checks.
 
 ## December 12 image review
 
@@ -76,6 +80,7 @@ These checks cover one browser engine. Physical devices, other engines and assis
 | `44d9db0ef255d023239eb7a62ab3faa31fb8318a` | 314 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49036242032) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49036242039) |
 | `de679574603742ebe38230b6f0d0ac5a85172e88` | 325 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49042576122) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49042576126) |
 | `97a7f869f814f62b54a065fec282c37856ca109c` | 358 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49055846834) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49055846801) |
+| `f855978b9d0dfabfe036b37612ccbf6890ce8e9b` | 376 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49059175933) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49059175870) |
 
 A later documentation-only commit must still pass its own exact-head checks. PR status and the qualification summary carry the current combined-head result. Earlier runs do not prove a later head.
 
