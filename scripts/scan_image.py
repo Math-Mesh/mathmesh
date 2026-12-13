@@ -1,10 +1,8 @@
 """Scan a local Docker image by ID. Publish counts only. Detailed records stay private."""
 
 import argparse
-import base64
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-import gzip
 import hashlib
 import json
 import os
@@ -73,7 +71,7 @@ def run(scanner, image, folder):
         raise ValueError("Use a full Docker image ID")
     scanner = str(scanner.resolve(strict=True))
     env = dict(
-        os.environ,
+        {k: v for k, v in os.environ.items() if not k.startswith(("GRYPE_", "SYFT_"))},
         GRYPE_CHECK_FOR_APP_UPDATE="false",
         GRYPE_DB_VALIDATE_AGE="true",
         GRYPE_DB_MAX_ALLOWED_BUILT_AGE="120h",
@@ -98,14 +96,20 @@ def run(scanner, image, folder):
         raw = invoke("docker:" + image, "--scope", scope, "-o", "json")
         doc = json.loads(raw)
         validate_source(doc, image)
+        if scope == SCOPES[0]:
+            evidence["scanner"] = doc["descriptor"]["version"]
+            evidence["distro"] = doc["distro"]["name"]
+        elif (evidence["scanner"], evidence["distro"]) != (
+            doc["descriptor"]["version"],
+            doc["distro"]["name"],
+        ):
+            raise ValueError("Scan metadata differs across scopes")
         summary, details[scope] = summarize(doc)
         summary["layers"] = len(doc["source"]["target"]["layers"])
         ordered = sorted(json.dumps(r, sort_keys=True) for r in details[scope])
         summary["inventory_sha256"] = hashlib.sha256("\n".join(ordered).encode()).hexdigest()
         summary["report_sha256"] = hashlib.sha256(raw).hexdigest()
         evidence["scopes"][scope] = summary
-        evidence["scanner"] = doc["descriptor"]["version"]
-        evidence["distro"] = doc["distro"]["name"]
     return evidence, details
 
 
@@ -124,29 +128,6 @@ def main():
                 os.open(args.private_report, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
             ) as stream:
                 stream.write(payload)
-        recipient = os.environ.get("MATHMESH_SCAN_CERT")
-        if recipient:
-            certificate = Path(folder) / "recipient.crt"
-            certificate.write_bytes(base64.b64decode(recipient, validate=True))
-            encrypted = subprocess.run(
-                [
-                    "openssl",
-                    "cms",
-                    "-encrypt",
-                    "-binary",
-                    "-aes-256-gcm",
-                    "-outform",
-                    "DER",
-                    str(certificate),
-                ],
-                input=gzip.compress(payload),
-                capture_output=True,
-                check=True,
-                timeout=20,
-            ).stdout
-            encoded = base64.b64encode(encrypted).decode()
-            for offset in range(0, len(encoded), 2500):
-                print("Sealed inventory " + encoded[offset : offset + 2500])
     blocked = any(evidence["scopes"][s]["matches"] for s in SCOPES)
     evidence["review_required"] = blocked
     print("Image evidence " + json.dumps(evidence, sort_keys=True))

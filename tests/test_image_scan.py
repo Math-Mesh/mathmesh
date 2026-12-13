@@ -72,13 +72,14 @@ def test_scan_requires_both_views_and_keeps_findings_private(
             )
         assert cmd[1] == "docker:" + IMAGE and cmd[2] == "--scope"
         assert kw["env"]["GRYPE_DB_AUTO_UPDATE"] == "false"
+        assert "GRYPE_IGNORE" not in kw["env"]
         seen.append(cmd[3])
         return SimpleNamespace(
             stdout=json.dumps(document([finding()] if cmd[3] == affected else [])).encode()
         )
 
     monkeypatch.setattr(scan.subprocess, "run", fake)
-    monkeypatch.delenv("MATHMESH_SCAN_CERT", raising=False)
+    monkeypatch.setenv("GRYPE_IGNORE", "unexpected")
     report = tmp_path / "private.json"
     monkeypatch.setattr(
         sys,
@@ -119,3 +120,32 @@ def test_refuse_substituted_image():
     doc["source"]["target"]["layers"] = []
     with pytest.raises(ValueError):
         scan.validate_source(doc, IMAGE)
+
+
+def test_scan_failure_never_creates_release_evidence(monkeypatch, tmp_path):
+    report = tmp_path / "not-created"
+    monkeypatch.setattr(
+        sys, "argv", ["scan", IMAGE, "--scanner", sys.executable, "--private-report", str(report)]
+    )
+
+    def fail(*args):
+        raise RuntimeError("Scanner unavailable")
+
+    monkeypatch.setattr(scan, "run", fail)
+    with pytest.raises(RuntimeError):
+        scan.main()
+    assert not report.exists()
+
+
+def test_private_output_refuses_existing_symlink(monkeypatch, tmp_path):
+    target = tmp_path / "existing"
+    target.write_text("preserve")
+    link = tmp_path / "report"
+    link.symlink_to(target)
+    monkeypatch.setattr(
+        sys, "argv", ["scan", IMAGE, "--scanner", sys.executable, "--private-report", str(link)]
+    )
+    monkeypatch.setattr(scan, "run", lambda *args: ({}, {}))
+    with pytest.raises(FileExistsError):
+        scan.main()
+    assert target.read_text() == "preserve"

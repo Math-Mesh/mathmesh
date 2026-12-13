@@ -23,6 +23,10 @@
 
 No workflow in this repository purchases infrastructure, edits DNS, deploys the coordinator or exposes a proof endpoint. The local test host is not the intended production host.
 
+## Linux image checks
+
+Both jobs run [two vulnerability scans per final image](IMAGE_REVIEW.md). Successful CI means both views were scanned. A review flag keeps the release gate open. Check the evidence for the intended release digest before requesting any deployment. Do not interpret an inventory match, a successful test or a passing scanner job as release approval.
+
 ## Coordinator runtime evidence
 
 The private container job runs [the runtime checks](../scripts/container_policy.py) inside the existing [Compose trial](../scripts/container_smoke.py). Use the disposable CI project only. The trial creates synthetic accounts, submits a pending fixture and restarts its own service. Never point it at a live pilot.

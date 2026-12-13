@@ -2,6 +2,10 @@
 
 Updated December 12, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
 
+## December 12 image review
+
+The [image review procedure](IMAGE_REVIEW.md) records the Linux CI scan scope and separate release check. Runtime review now covers the active server process, dependency inventory, base history and both final images. Remaining findings require review. No image has release approval.
+
 ## December 12 private client trust
 
 The [TLS rehearsal](INGRESS.md#local-tls-rehearsal) exercises authenticated SDK and MCP reads across two loopback HTTPS server generations. The [trust decision](decisions/2026-12-12-client-trust.md) records migration and rollback. Remote certificate operations and actual hosting remain unqualified.
@@ -71,6 +75,7 @@ These checks cover one browser engine. Physical devices, other engines and assis
 | `8129bdaf412bda5a36af62268c2b63f3b4373c6d` | 254 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49033234377) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49033234404) |
 | `44d9db0ef255d023239eb7a62ab3faa31fb8318a` | 314 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49036242032) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49036242039) |
 | `de679574603742ebe38230b6f0d0ac5a85172e88` | 325 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49042576122) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49042576126) |
+| `97a7f869f814f62b54a065fec282c37856ca109c` | 358 | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49055846834) | [passed](https://github.com/Math-Mesh/mathmesh/actions/runs/49055846801) |
 
 A later documentation-only commit must still pass its own exact-head checks. PR status and the qualification summary carry the current combined-head result. Earlier runs do not prove a later head.
 

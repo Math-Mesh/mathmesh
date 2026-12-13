@@ -55,3 +55,7 @@ The [SDK](SDK.md#private-https-trust) and [MCP bridge](MCP.md#private-certificat
 ## December 12 coordinator release evidence
 
 The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compares Docker settings, Linux process restrictions and the installed Python package set before and after restart. An image or volume switch fails the trial. The runtime must also have no pip installation or bundled pip seed wheel. The actual release image, its scans and selected-host checks remain separate gates.
+
+## December 12 image review
+
+[Coordinator and worker scans](IMAGE_REVIEW.md) now cover the final filesystem and inherited layers. The runtime images apply available distribution upgrades. The worker uses a separate build stage for Git, curl and the library cache preparation tools. The trusted fixture job tests the pinned compiler and Mathlib in the resulting image. Findings remain subject to private review, remediation and a new scan of the selected release artifact.
