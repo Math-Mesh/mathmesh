@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import sys
 from types import SimpleNamespace
@@ -22,7 +23,12 @@ def finding(severity="High"):
 
 
 def document(matches):
-    return {"matches": matches, "distro": {"name": "debian"}, "descriptor": {"version": "0.122.1"}}
+    return {
+        "matches": matches,
+        "source": {"type": "image", "target": {"imageID": IMAGE, "layers": [{}]}},
+        "distro": {"name": "debian"},
+        "descriptor": {"version": "0.122.1"},
+    }
 
 
 @pytest.mark.parametrize(
@@ -61,7 +67,9 @@ def test_scan_requires_both_views_and_keeps_findings_private(
 
     def fake(cmd, **kw):
         if cmd[1] == "db":
-            return SimpleNamespace(stdout=b'{"built":"2026-12-12T01:00:00Z"}')
+            return SimpleNamespace(
+                stdout=json.dumps({"built": datetime.now(timezone.utc).isoformat()}).encode()
+            )
         assert cmd[1] == "docker:" + IMAGE and cmd[2] == "--scope"
         assert kw["env"]["GRYPE_DB_AUTO_UPDATE"] == "false"
         seen.append(cmd[3])
@@ -96,3 +104,18 @@ def test_scan_requires_both_views_and_keeps_findings_private(
     assert ("private-example" in report.read_text()) == bool(affected)
     with pytest.raises(FileExistsError):
         scan.main()
+
+
+@pytest.mark.parametrize("offset", [-130, 24])
+def test_invalid_db_age(offset):
+    with pytest.raises(ValueError):
+        scan.check_age((datetime.now(timezone.utc) + timedelta(hours=offset)).isoformat())
+
+
+def test_refuse_substituted_image():
+    doc = document([])
+    with pytest.raises(ValueError):
+        scan.validate_source(doc, "sha256:" + "2" * 64)
+    doc["source"]["target"]["layers"] = []
+    with pytest.raises(ValueError):
+        scan.validate_source(doc, IMAGE)

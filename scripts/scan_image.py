@@ -3,6 +3,7 @@
 import argparse
 import base64
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 import json
@@ -52,6 +53,21 @@ def summarize(document):
     return summary, records
 
 
+def validate_source(doc, image):
+    source = doc["source"]
+    if source["type"] != "image" or source["target"]["imageID"] != image:
+        raise ValueError("Scanner returned the wrong image")
+    if not source["target"]["layers"]:
+        raise ValueError("No image layers reported")
+
+
+def check_age(built):
+    stamp = datetime.fromisoformat(built.replace("Z", "+00:00"))
+    age = datetime.now(timezone.utc) - stamp
+    if not timedelta(minutes=-5) <= age <= timedelta(hours=120):
+        raise ValueError("Scanner database age outside allowed window")
+
+
 def run(scanner, image, folder):
     if not ID.fullmatch(image):
         raise ValueError("Use a full Docker image ID")
@@ -76,11 +92,16 @@ def run(scanner, image, folder):
         "database_built": db.get("built") or db.get("builtAt"),
         "scopes": {},
     }
+    check_age(evidence["database_built"])
     details = {}
     for scope in SCOPES:
         raw = invoke("docker:" + image, "--scope", scope, "-o", "json")
         doc = json.loads(raw)
+        validate_source(doc, image)
         summary, details[scope] = summarize(doc)
+        summary["layers"] = len(doc["source"]["target"]["layers"])
+        ordered = sorted(json.dumps(r, sort_keys=True) for r in details[scope])
+        summary["inventory_sha256"] = hashlib.sha256("\n".join(ordered).encode()).hexdigest()
         summary["report_sha256"] = hashlib.sha256(raw).hexdigest()
         evidence["scopes"][scope] = summary
         evidence["scanner"] = doc["descriptor"]["version"]
