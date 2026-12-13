@@ -45,6 +45,7 @@ fields["installer_present"] = (
     importlib.util.find_spec("pip") is not None
     or any(shutil.which(name) for name in ("pip","pip3","pip3.12"))
     or any(seeds.glob("pip-*.whl"))
+    or any(Path("/usr/share/python-wheels").glob("pip-*.whl"))
 )
 fields['packages'] = [(d.metadata['Name'],d.version) for d in metadata.distributions()]
 print(json.dumps(fields))
@@ -181,8 +182,8 @@ def inspect_running():
 
 def report(before, after):
     before.compare_restart(after)
-    base = (ROOT / "Dockerfile").read_text().splitlines()[0]
-    require(re.fullmatch(r"FROM python:3\.12-slim@sha256:[0-9a-f]{64}", base), "base image pin")
+    base = (ROOT / "Dockerfile").read_text().splitlines()[0].removesuffix(" AS patched")
+    require(re.fullmatch(r"FROM ubuntu:24\.04@sha256:[0-9a-f]{64}", base), "base image pin")
     return {
         "base": base.removeprefix("FROM "),
         "image_id": after.image,
