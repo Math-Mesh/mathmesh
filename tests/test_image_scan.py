@@ -1,0 +1,98 @@
+import json
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import scan_image as scan
+
+IMAGE = "sha256:" + "1" * 64
+
+
+def finding(severity="High"):
+    return {
+        "vulnerability": {
+            "id": "synthetic-advisory",
+            "namespace": "example",
+            "severity": severity,
+            "fix": {"state": "fixed", "versions": ["2"]},
+        },
+        "artifact": {"name": "private-example", "version": "1", "type": "deb"},
+    }
+
+
+def document(matches):
+    return {"matches": matches, "distro": {"name": "debian"}, "descriptor": {"version": "0.122.1"}}
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {},
+        {"matches": []},
+        {"distro": {"name": "linux"}, "matches": None},
+        dict(document([]), ignoredMatches=[finding()]),
+    ],
+)
+def test_missing_evidence_or_suppressions_fail(doc):
+    with pytest.raises(ValueError):
+        scan.summarize(doc)
+
+
+def test_counts_do_not_expose_private_details():
+    counts, rows = scan.summarize(document([finding(), finding("unrated")]))
+    assert counts["matches"] == 2 and counts["distinct_ids"] == 1
+    assert counts["severity"]["Unknown"] == 1 and counts["severity"]["High"] == 1
+    assert counts["fixed_version_available"] == 2 and len(rows) == 2
+    assert "private-example" not in json.dumps(counts)
+
+
+@pytest.mark.parametrize("image", ["latest", "sha256:abc", "repo/example:latest", "", IMAGE + "\n"])
+def test_refuse_mutable_or_invalid_image(image, tmp_path):
+    with pytest.raises(ValueError):
+        scan.run(tmp_path, image, tmp_path)
+
+
+@pytest.mark.parametrize("affected", [None, *scan.SCOPES])
+def test_scan_requires_both_views_and_keeps_findings_private(
+    monkeypatch, tmp_path, affected, capsys
+):
+    seen = []
+
+    def fake(cmd, **kw):
+        if cmd[1] == "db":
+            return SimpleNamespace(stdout=b'{"built":"2026-12-12T01:00:00Z"}')
+        assert cmd[1] == "docker:" + IMAGE and cmd[2] == "--scope"
+        assert kw["env"]["GRYPE_DB_AUTO_UPDATE"] == "false"
+        seen.append(cmd[3])
+        return SimpleNamespace(
+            stdout=json.dumps(document([finding()] if cmd[3] == affected else [])).encode()
+        )
+
+    monkeypatch.setattr(scan.subprocess, "run", fake)
+    monkeypatch.delenv("MATHMESH_SCAN_CERT", raising=False)
+    report = tmp_path / "private.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "scan",
+            IMAGE,
+            "--scanner",
+            sys.executable,
+            "--private-report",
+            str(report),
+            "--require-clean",
+        ],
+    )
+    if affected:
+        with pytest.raises(SystemExit, match="blocked"):
+            scan.main()
+    else:
+        scan.main()
+    assert seen == list(scan.SCOPES)
+    assert "private-example" not in capsys.readouterr().out
+    assert report.stat().st_mode & 0o077 == 0
+    assert ("private-example" in report.read_text()) == bool(affected)
+    with pytest.raises(FileExistsError):
+        scan.main()
