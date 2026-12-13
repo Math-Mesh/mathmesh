@@ -51,3 +51,7 @@ A local SDK and MCP session now tests delegation, retries, attribution and revoc
 ## December 12 private client transport
 
 The [SDK](SDK.md#private-https-trust) and [MCP bridge](MCP.md#private-certificates) now support a client-specific private CA. The [repeatable local TLS trial](INGRESS.md#local-tls-rehearsal) covers authenticated requests across a coordinator restart. Actual proxy behavior, certificate custody and renewal still require approved infrastructure.
+
+## December 12 coordinator release evidence
+
+The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compares Docker settings, Linux process restrictions and the installed Python package set before and after restart. An image or volume switch fails the trial. The actual release image, its scans and selected-host checks remain separate gates.

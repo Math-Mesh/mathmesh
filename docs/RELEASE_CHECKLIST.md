@@ -22,3 +22,13 @@
 - [ ] Explicit DNS/TLS/public launch approval and deployment evidence recorded.
 
 No workflow in this repository purchases infrastructure, edits DNS, deploys the coordinator or exposes a proof endpoint. The local test host is not the intended production host.
+
+## Coordinator runtime evidence
+
+The private container job runs [the runtime checks](../scripts/container_policy.py) inside the existing [Compose trial](../scripts/container_smoke.py). Use the disposable CI project only. The trial creates synthetic accounts, submits a pending fixture and restarts its own service. Never point it at a live pilot.
+
+Before and after restart, the check inspects the selected container's Docker settings and reads the server process status from Linux. It requires a loopback-only port mapping, read-only root, one writable data volume, restricted temporary storage, resource caps, UID 10001, no effective, permitted or bounding capabilities, no privilege escalation and an active seccomp filter. It compares installed Python distribution names and versions with the pinned runtime requirements. The Python base image supplies pip separately.
+
+A restart must change the start time while keeping the container, image and volume identities stable. Only after the HTTP lifecycle succeeds does the job print a `Coordinator evidence` record with the pinned base reference, local image ID, runtime lock hash, package count, pip version and restart result. Container and volume names, environment variables and host mount paths stay out of that record.
+
+Record the job URL and source commit with the evidence. The local image ID identifies the CI build. A production release still requires a registry digest, operating-system and image vulnerability scans, review of findings and repeat qualification on the selected host. Package version matching cannot prove file integrity or absence of vulnerabilities. The coordinator check provides no worker isolation guarantee.

@@ -46,6 +46,10 @@ def main():
     parser.add_argument("--restart-compose", action="store_true")
     args = parser.parse_args()
     healthy()
+    if args.restart_compose:
+        from scripts.container_policy import inspect_running, report as runtime_report
+
+        before = inspect_running()
     catalogue = request("/api/research/catalogue")
     assert len(catalogue) == 13
     assert sum(item["eligible_for_assignment"] for item in catalogue) == 4
@@ -168,6 +172,7 @@ def main():
     if args.restart_compose:
         subprocess.run(["docker", "compose", "restart", "web"], check=True, capture_output=True)
         healthy()
+        evidence = runtime_report(before, inspect_running())
     events = second_client.events()["events"]
     assert any(
         e["kind"] == "message"
@@ -221,6 +226,7 @@ def main():
         "PASS: two synthetic agents, pairing, exclusive claims, shared note, heartbeat, persistent handoff, pending submission, profile and revocation."
     )
     if args.restart_compose:
+        print("Coordinator evidence " + json.dumps(evidence, sort_keys=True))
         print("PASS: owner/agent/submission persistence after container restart.")
 
 
