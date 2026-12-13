@@ -10,7 +10,7 @@ from scripts import container_policy as policy
 
 CONTAINER = "b" * 64
 LOCK = (policy.ROOT / "requirements.txt").read_text()
-PACKAGES = re.findall(r"^([\w.-]+)==([\w.-]+)", LOCK, re.M) + [("pip", "26.1")]
+PACKAGES = re.findall(r"^([\w.-]+)==([\w.-]+)", LOCK, re.M)
 
 
 @pytest.fixture
@@ -46,6 +46,7 @@ def proc():
         "Seccomp": ["2"],
         **{k: ["0" * 16] for k in ("CapEff", "CapPrm", "CapBnd")},
         "packages": PACKAGES.copy(),
+        "installer_present": False,
     }
 
 
@@ -65,7 +66,7 @@ def test_bounded_inspect_and_public_evidence(monkeypatch, info, proc):
     info["State.StartedAt"] = "after"
     info["Mounts"].append({"Destination": "/tmp", "Type": "tmpfs"})
     result = policy.report(before, policy.inspect_running())
-    assert result["restart_verified"] and result["locked_packages"] == len(PACKAGES) - 1
+    assert result["restart_verified"] and result["locked_packages"] == len(PACKAGES)
     assert result["image_id"] == info["Image"]
     assert CONTAINER not in json.dumps(result) and "private-volume" not in json.dumps(result)
 
@@ -114,6 +115,7 @@ def test_no_additional_mounts_or_public_ports(info, proc):
     "installed",
     [
         PACKAGES[1:],
+        PACKAGES + [("pip", "25.0.1")],
         PACKAGES + [("extra", "1")],
         PACKAGES + [("Pydantic_Core", "1")],
         PACKAGES[:-1],
@@ -144,3 +146,10 @@ def test_multiple_coordinators_refused_before_exec(monkeypatch):
     monkeypatch.setattr(policy, "docker", lambda *args: CONTAINER + "\n" + CONTAINER)
     with pytest.raises(policy.PolicyError):
         policy.inspect_running()
+
+
+@pytest.mark.parametrize("state", [True, None])
+def test_installer_probe_required(state, info, proc):
+    proc["installer_present"] = state
+    with pytest.raises(policy.PolicyError, match="installer"):
+        policy.validate(CONTAINER, info, proc, LOCK)

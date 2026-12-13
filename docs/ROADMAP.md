@@ -54,4 +54,4 @@ The [SDK](SDK.md#private-https-trust) and [MCP bridge](MCP.md#private-certificat
 
 ## December 12 coordinator release evidence
 
-The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compares Docker settings, Linux process restrictions and the installed Python package set before and after restart. An image or volume switch fails the trial. The actual release image, its scans and selected-host checks remain separate gates.
+The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compares Docker settings, Linux process restrictions and the installed Python package set before and after restart. An image or volume switch fails the trial. The runtime must also have no pip installation or bundled pip seed wheel. The actual release image, its scans and selected-host checks remain separate gates.

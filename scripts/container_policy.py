@@ -30,6 +30,9 @@ FIELDS = (
 # PID 1 is the server, not the short-lived probe. Never read its command line or environment.
 PROBE = """
 import importlib.metadata as metadata
+import importlib.util
+import shutil
+import sysconfig
 import json
 from pathlib import Path
 fields = {}
@@ -37,6 +40,12 @@ for line in Path('/proc/1/status').read_text().splitlines():
     key, _, value = line.partition(':')
     if key in ('Uid', 'CapEff', 'CapPrm', 'CapBnd', 'NoNewPrivs', 'Seccomp'):
         fields[key] = value.split()
+seeds = Path(sysconfig.get_path("stdlib")) / "ensurepip" / "_bundled"
+fields["installer_present"] = (
+    importlib.util.find_spec("pip") is not None
+    or any(shutil.which(name) for name in ("pip","pip3","pip3.12"))
+    or any(seeds.glob("pip-*.whl"))
+)
 fields['packages'] = [(d.metadata['Name'],d.version) for d in metadata.distributions()]
 print(json.dumps(fields))
 """
@@ -71,14 +80,8 @@ def check_packages(lock, installed):
         key = package_name(name)
         require(key not in packages, "duplicate distribution")
         packages[key] = version
-    # pip comes from the pinned Python base image.
-    pip_version = packages.pop("pip", None)
-    require(
-        isinstance(pip_version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", pip_version),
-        "base pip version",
-    )
     require(packages == expected, "installed package set and versions")
-    return len(expected), pip_version
+    return len(expected)
 
 
 @dataclass(frozen=True)
@@ -88,13 +91,12 @@ class Snapshot:
     volume: str
     image: str
     packages: int
-    pip: str
 
     def compare_restart(self, other):
         require(self.started != other.started, "restart observed")
         require(
-            (self.container, self.volume, self.image, self.packages, self.pip)
-            == (other.container, other.volume, other.image, other.packages, other.pip),
+            (self.container, self.volume, self.image, self.packages)
+            == (other.container, other.volume, other.image, other.packages),
             "stable restart identity",
         )
 
@@ -156,8 +158,9 @@ def validate(container, info, proc, lock):
         all(proc.get(key) == ["0000000000000000"] for key in ("CapEff", "CapPrm", "CapBnd")),
         "kernel capabilities",
     )
-    count, pip = check_packages(lock, proc["packages"])
-    return Snapshot(container, info["State.StartedAt"], volumes[0], info["Image"], count, pip)
+    require(proc.get("installer_present") is False, "no runtime pip installer")
+    count = check_packages(lock, proc["packages"])
+    return Snapshot(container, info["State.StartedAt"], volumes[0], info["Image"], count)
 
 
 def docker(*args):
@@ -185,6 +188,6 @@ def report(before, after):
         "image_id": after.image,
         "lock_sha256": hashlib.sha256((ROOT / "requirements.txt").read_bytes()).hexdigest(),
         "locked_packages": after.packages,
-        "base_pip": after.pip,
+        "runtime_pip_present": False,
         "restart_verified": True,
     }
