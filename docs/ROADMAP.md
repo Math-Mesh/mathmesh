@@ -63,3 +63,7 @@ The [container job](RELEASE_CHECKLIST.md#coordinator-runtime-evidence) now compa
 ## December 13 advisory review
 
 The [offline review tool](IMAGE_REVIEW.md#offline-advisory-comparison) reconciles the two image views with signed Ubuntu indexes, Canonical's source-package status and the CISA catalog. Keep case details private. Independent applicability decisions, follow-up on unfixed packages and a fresh review of the actual release digest remain open.
+
+## December 17 recovery and privacy
+
+[Restore review signals](../deploy/RECOVERY.md#review-signals) flag potential reversals of access, privacy, message expiration, dispatch and review decisions. The read-only report keeps aggregate differences private. Independent custody, policy approval, reconciliation of external decisions and a real offsite drill remain open.

@@ -62,6 +62,7 @@ def test_cli_identical_copies_are_read_only_and_do_not_approve_resumption(client
     assert proc.returncode == 0 and not proc.stderr
     report = json.loads(proc.stdout)
     assert report == check.reconcile(left, right)
+    assert report["version"] == 2 and not any(report["review_signals"].values())
     assert report["comparison"] == "equal"
     assert report["read_only"] and not report["resumption_authorized"]
     assert report["tables"]["research_messages"]["unchanged"] == 1
@@ -111,6 +112,17 @@ def test_older_copy_exposes_lost_suspension_retirement_moderation_and_expiry(
     assert proc.returncode == 1 and not proc.stderr
     report = json.loads(proc.stdout)
     assert report["comparison"] == "different" and not report["resumption_authorized"]
+    assert {name: value for name, value in report["review_signals"].items() if value} == {
+        "restored_bodies": 1,
+        "lost_hides": 1,
+        "lost_retirements": 1,
+        "lost_ranking_opt_outs": 1,
+        "looser_budgets": 1,
+        "owner_credentials": 1,
+        "agent_credentials": 1,
+        "pairing_records": 1,
+        "recovery_credentials": 1,
+    }
     counts = report["tables"]
     for table in (
         "owner_retirements",
@@ -168,6 +180,9 @@ def test_signed_results_and_withdrawn_intents_cannot_disappear_silently(client, 
         assert counts[table]["reference_only"] == 1
     for table in ("signed_jobs", "submissions", "tasks"):
         assert counts[table]["changed"] == 1
+    assert check.reconcile(latest, consent)["review_signals"]["unsupported_review_intents"] == 1
+    assert check.reconcile(consent, latest)["review_signals"]["unsupported_review_intents"] == 0
+    assert check.reconcile(pending, consent)["review_signals"]["unsupported_review_intents"] == 1
     withdrawn = check.reconcile(latest, consent)["tables"]
     assert withdrawn["signed_receipts"]["unchanged"] == 1
     assert withdrawn["publication_intents"] == {
@@ -301,3 +316,143 @@ def test_mutation_during_comparison_discards_partial_report(tmp_path, monkeypatc
     monkeypatch.setattr(check, "_compare", change)
     with pytest.raises(check.ReconciliationError, match="snapshot_changed"):
         check.reconcile(left, right)
+
+
+def test_expiration_categories_and_direction(client, tmp_path):
+    _, oh = owner(client)
+    _, h = linked(client, oh)
+    for key, body in [("one", check.TOMBSTONE), ("two", "Personal notes")]:
+        assert send(client, h, key, body).is_success
+    old = snapshot(tmp_path, "old.db")
+    assert send(client, h, "three", "Later message").is_success
+    assert expire_messages(app.DB, app.now() + 31 * 86400, apply=True)["expired"] == 3
+    latest = snapshot(tmp_path, "latest.db")
+    signals = check.reconcile(latest, old)["review_signals"]
+    assert (
+        signals["missing_receipts_only"]
+        == signals["restored_bodies"]
+        == signals["missing_messages"]
+        == 1
+    )
+    assert signals["lower_usage_counters"] == 1
+    assert sum(signals.values()) == 4
+    assert not any(check.reconcile(old, latest)["review_signals"].values())
+
+
+@pytest.mark.parametrize("change", ["body", "request", "timestamp", "receipt"])
+def test_distinguish_divergent_message_histories(client, tmp_path, change):
+    _, oh = owner(client)
+    _, h = linked(client, oh)
+    assert send(client, h, "original", "Private body").is_success
+    old = snapshot(tmp_path, "old.db")
+    now = app.now() + 31 * 86400
+    expire_messages(app.DB, now, apply=True)
+    reference = snapshot(tmp_path, "reference.db")
+    if change == "receipt":
+        expire_messages(old, now + 1, apply=True)
+    else:
+        with closing(sqlite3.connect(old)) as db:
+            trigger = db.execute(
+                "SELECT sql FROM sqlite_schema WHERE name='messages_no_update'"
+            ).fetchone()[0]
+            db.execute("DROP TRIGGER messages_no_update")
+            db.execute(
+                {
+                    "body": "UPDATE research_messages SET body='Unrelated'",
+                    "request": "UPDATE research_messages SET request_id='another'",
+                    "timestamp": "UPDATE research_messages SET created=created+1",
+                }[change]
+            )
+            db.execute(trigger)
+            db.commit()
+    signals = check.reconcile(reference, old)["review_signals"]
+    key = "changed_receipts" if change == "receipt" else "conflicting_messages"
+    assert signals[key] == sum(signals.values()) == 1
+
+
+@pytest.mark.parametrize("bad", ["digest", "body", "time"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_receipt_inconsistency_stops_comparison(client, tmp_path, bad, reverse):
+    _, oh = owner(client)
+    _, h = linked(client, oh)
+    assert send(
+        client, h, "example", "Secret body" if bad == "body" else check.TOMBSTONE
+    ).is_success
+    good = snapshot(tmp_path, "good.db")
+    with app.db() as c:
+        c.execute(
+            "INSERT INTO message_retention SELECT id,?,? FROM research_messages",
+            ("sensitive" if bad == "digest" else "a" * 64, "bad time" if bad == "time" else 42),
+        )
+    invalid = snapshot(tmp_path, "invalid.db")
+    proc = invoke(tmp_path, *((invalid, good) if reverse else (good, invalid)))
+    assert proc.returncode == 2 and not proc.stdout
+    assert proc.stderr.strip() == "invalid_expiration_receipt"
+
+
+@pytest.mark.parametrize("values", [(10, 1, 500), (1, 10, 500), (1, 1, 501), (1, 1, 499)])
+def test_budget_relaxation_is_directional(client, tmp_path, values):
+    _, oh = owner(client)
+    agent, _ = linked(client, oh)
+    with app.db() as c:
+        c.execute("INSERT INTO agent_budgets VALUES(?,1,1,500)", (agent["agent_id"],))
+    reference = snapshot(tmp_path, "reference.db")
+    with app.db() as c:
+        c.execute(
+            "UPDATE agent_budgets SET message_limit=?,submission_limit=?,expires_at=?", values
+        )
+    restored = snapshot(tmp_path, "restore.db")
+    flags = check.reconcile(reference, restored)["review_signals"]
+    assert flags["looser_budgets"] == int(values != (1, 1, 499))
+    assert flags["looser_budgets"] == sum(flags.values())
+
+
+def test_recovery_token_rotation_and_benign_activity(client, tmp_path):
+    person, oh = owner(client)
+    _, h = linked(client, oh)
+    old = snapshot(tmp_path, "old.db")
+    assert send(client, h, "example").is_success
+    active = snapshot(tmp_path, "active.db")
+    assert check.reconcile(active, old)["review_signals"]["lower_usage_counters"] == 1
+    assert not any(check.reconcile(old, active)["review_signals"].values())
+    assert client.post(
+        "/api/owners/recover", json={k: person[k] for k in ("owner_id", "recovery_token")}
+    ).is_success
+    latest = snapshot(tmp_path, "latest.db")
+    flags = check.reconcile(latest, active)["review_signals"]
+    assert (
+        flags["owner_credentials"]
+        == flags["agent_credentials"]
+        == flags["recovery_credentials"]
+        == 1
+    )
+    assert sum(flags.values()) == 3
+
+
+@pytest.mark.parametrize("mode", ["rotate", "disable", "new", "unchanged"])
+def test_worker_trust_and_dispatch_limits(tmp_path, mode):
+    with closing(scheduler.connect(app.DB)) as db:
+        scheduler.initialize(db)
+        key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+        scheduler.register_worker(db, "example", key)
+        scheduler.set_dispatch_limit(db, 10)
+        restored = snapshot(tmp_path, "restore.db")
+        if mode == "rotate":
+            scheduler.register_worker(
+                db, "example", Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+            )
+        elif mode == "disable":
+            scheduler.register_worker(db, "example", key, enabled=False)
+        elif mode == "new":
+            scheduler.register_worker(
+                db, "later", Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+            )
+        scheduler.set_dispatch_limit(db, 5)
+        scheduler.set_dispatch_limit(db, 0, worker_id="example")
+        latest = snapshot(tmp_path, "latest.db")
+    flags = check.reconcile(latest, restored)["review_signals"]
+    assert flags["unsupported_enabled_workers"] == int(mode in {"rotate", "disable"})
+    assert flags["missing_or_raised_dispatch_caps"] == 2
+    reverse = check.reconcile(restored, latest)["review_signals"]
+    assert reverse["missing_or_raised_dispatch_caps"] == 0
+    assert reverse["unsupported_enabled_workers"] == int(mode in {"rotate", "new"})

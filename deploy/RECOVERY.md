@@ -112,6 +112,21 @@ python -I recovery_reconcile.py /private/reference/latest.db /private/recovery-d
 
 For each table, `reference_only` counts keys absent from the restore, `restored_only` counts keys absent from the later reference and `changed` counts shared keys with different data. A pairing code present only in the restore could revive access. A retirement present only in the reference could be lost. A changed worker record or missing signed receipt needs reconciliation before any dispatch. Keep these aggregate counts private because small counts can identify activity.
 
+### Review signals
+
+Report version 2 adds aggregate `review_signals`. Update readers that expect version 1 before switching tools. The command, table comparisons and exit meanings are unchanged. Supply the later reference first. Reversing the arguments changes the interpretation. Multiple signals can concern one event. Never sum them to estimate affected people.
+
+| Area | What to investigate before resuming |
+| --- | --- |
+| Expired messages | For each reference expiration, a restored body requires matching message ID, sender, recipient, pool, task, request ID, creation time and body digest. `restored_bodies` counts matching original text absent a receipt. `missing_receipts_only` covers an original body equal to the expiration marker. Missing messages, conflicting histories and changed receipts have separate counts. A malformed digest, noninteger expiration time or receipt attached to visible text stops comparison. |
+| Access | Owner, agent, recovery and pairing counts flag restored credentials absent or different in the reference. Reconcile rotations and revocations before reconnecting. Pairing deadlines are compared without inferring current validity. |
+| Privacy | Check missing retirement and ranking opt-out markers on shared accounts and absent or reversed content hides. A missing hide can also mean the content itself is absent. |
+| Review intent | For each submission and owner, compare the latest decision by record ID. A restored offer to allow review needs the same current intent and both evidence hashes. A match grants no publication rights. |
+| Budgets | Check missing explicit policies, increased limits or extended deadlines on shared agents, and lower or missing usage counts per agent, UTC day and resource. Historical usage differences do not necessarily affect today’s allowance. |
+| Worker trust | When configured, check restored enabled workers missing, disabled or using different keys in the reference. Review missing or raised explicit global and per-worker dispatch limits separately. A missing limit may revert to a stricter default. |
+
+The tool compares stored decisions. It cannot prove receipt authenticity or determine effective access. Keep the full table differences under review even if all signals are zero. An ordinary change can be significant outside the checked categories.
+
 The report excludes external state such as operator configuration, remote credentials, logs and provider backups. Equal records may be stale in both copies. This check cannot authenticate the snapshots, certify mathematical evidence, reapply erasures, repair divergence or authorize resumption. Follow the [provenance review](../docs/ATTRIBUTION.md) and applicable incident decisions separately.
 
 ## Drill and rollback gates

@@ -1,6 +1,12 @@
 # Verified development status
 
-Updated December 13, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+Updated December 17, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+
+## December 17 restore review
+
+[Restore comparison version 2](../deploy/RECOVERY.md#review-signals) highlights restored message bodies, changed credentials, privacy reversals, stale review intent and worker or budget drift. This is an offline check. Independent reconciliation and owner sign-off remain required.
+
+The previous head `69978026ae3ead14756d811f082fe4120b391f4a` passed 400 tests and six checks ([CI](https://github.com/Math-Mesh/mathmesh/actions/runs/49143817215), [CodeQL](https://github.com/Math-Mesh/mathmesh/actions/runs/49143817321)).
 
 ## December 13 vendor review
 
