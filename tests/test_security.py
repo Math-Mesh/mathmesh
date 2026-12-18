@@ -1,3 +1,4 @@
+from tests.synthetic_evidence import DIAGNOSTICS
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
@@ -140,9 +141,9 @@ def test_accepted_result_is_atomic_idempotent_and_append_only(client):
             (submitted["submission_id"],),
         ).fetchone()
         # This tests persistence with a synthetic result; real compilation is a separate smoke test.
-        apply_result(connection, row, True, "synthetic test result", "sha256:" + "a" * 64)
+        apply_result(connection, row, True, DIAGNOSTICS, "sha256:" + "a" * 64)
         with pytest.raises(RuntimeError):
-            apply_result(connection, row, True, "duplicate", "sha256:" + "a" * 64)
+            apply_result(connection, row, True, DIAGNOSTICS, "sha256:" + "a" * 64)
         assert connection.execute("SELECT count(*) FROM ledger").fetchone()[0] == 1
         assert (
             connection.execute("SELECT length(proof_sha256) FROM verification_events").fetchone()[0]
@@ -167,7 +168,7 @@ def test_stale_result_rolls_back_everything(client):
         connection.execute("UPDATE tasks SET status='open' WHERE id=?", (row["task"],))
         connection.commit()
         with pytest.raises(RuntimeError):
-            apply_result(connection, row, True, "synthetic stale result", "sha256:" + "a" * 64)
+            apply_result(connection, row, True, DIAGNOSTICS, "sha256:" + "a" * 64)
         assert connection.execute("SELECT status FROM submissions").fetchone()[0] == "pending"
         assert connection.execute("SELECT count(*) FROM ledger").fetchone()[0] == 0
 

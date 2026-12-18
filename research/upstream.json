@@ -1,0 +1,50 @@
+{
+  "repository": "https://github.com/google-deepmind/formal-conjectures",
+  "revision": "d3d568c9b6ba0b0609b8dd61d0019cd77462e96a",
+  "tag": "v4.19.0",
+  "lean_toolchain": "leanprover/lean4:v4.19.0",
+  "mathlib_revision": "c44e0c8ee63ca166450922a373c7409c5d26b00b",
+  "toolchain_blob": "7aca1d8a939cc24c413eddd793671cdce7070b74",
+  "manifest_blob": "f86754d79dd06c5d456c07498a4238e23667daa1",
+  "records": [
+    {
+      "id": "fc-erdos-1",
+      "title": "Distinct subset sums",
+      "path": "FormalConjectures/ErdosProblems/1.lean",
+      "blob_sha": "177f65c0fb13287ad536d67a90e0b3a368ee5eef",
+      "declaration": "Erdos1.erdos_1",
+      "upstream_category": "research open",
+      "original_source": "https://www.erdosproblems.com/1",
+      "review_notes": "The pinned declaration uses IsSumDistinctSet; its definition and dependencies need equivalence and axiom review. Review present-day mathematical status before activation. Source status checked December 7, 2026: Erd\u0151s Problems reports a disproof of the historical conjecture. This source report was not independently verified by MathMesh. Keep inactive pending exact-statement and evidence review.",
+      "source_sha256": "dc424baaad75352b25951a84f16e8e1866539614126ce0b477c4ee68225c9927",
+      "status_review": {
+        "checked_on": "2026-12-07",
+        "source": "https://www.erdosproblems.com/1",
+        "classification": "source_reports_disproof",
+        "independently_verified": false
+      }
+    },
+    {
+      "id": "fc-erdos-3",
+      "title": "Arithmetic progressions in sets with divergent reciprocal sum",
+      "path": "FormalConjectures/ErdosProblems/3.lean",
+      "blob_sha": "22c5a8c9f68724fa478196b37864d174e6c573b1",
+      "declaration": "erdos_3",
+      "upstream_category": "research open",
+      "original_source": "https://www.erdosproblems.com/3",
+      "review_notes": "The pinned declaration uses answer(sorry); a separately reviewed, explicit answer and theorem statement are required. Review present-day mathematical status before activation. Source status checked December 7, 2026: Erd\u0151s Problems links a formal proof and a stronger-bound preprint. This source report was not independently verified by MathMesh. Keep inactive pending exact-statement and evidence review.",
+      "source_sha256": "b248f095c7dd36028c70c3e302734f7927a43debda93382275c79483b8ac506c",
+      "status_review": {
+        "checked_on": "2026-12-07",
+        "source": "https://www.erdosproblems.com/3",
+        "classification": "source_links_formal_proof",
+        "independently_verified": false
+      }
+    }
+  ],
+  "license": {
+    "spdx": "Apache-2.0",
+    "path": "research/quarantine/LICENSE.formal-conjectures.txt",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  }
+}

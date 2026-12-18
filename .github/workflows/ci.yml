@@ -1,9 +1,9 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, phase-2/research-catalogue]
   pull_request:
-    branches: [main]
+    branches: [main, bootstrap/reviewed-foundation]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,10 +24,23 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --require-hashes -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: Official MCP reference-client qualification (isolated test dependencies)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/mcp-reference"
+          "$RUNNER_TEMP/mcp-reference/bin/pip" install --require-hashes -r requirements-conformance.txt
+          "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_mcp_client.py --agent-python "$(command -v python)"
+          "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_agent_pilot.py --agent-python "$(command -v python)"
+      - run: python scripts/qualify_tls.py
+      - run: python scripts/qualify_concurrency.py
+      - run: python scripts/qualify_faults.py
       - run: ruff check . && ruff format --check .
       - run: python scripts/check_repository.py
-      - run: node --check static/app.js
+      - run: node --check static/app.js && node --check static/bloom.js && node --check scripts/qualify_browser.cjs
       - run: pip-audit -r requirements.txt --disable-pip --require-hashes
+      - run: pip-audit -r requirements-verifier.txt --disable-pip --require-hashes
+      - run: pip-audit -r requirements-conformance.txt --disable-pip --require-hashes
   container:
     name: Private coordinator container
     runs-on: ubuntu-24.04
@@ -41,6 +54,10 @@ jobs:
       - run: docker compose config --quiet
       - run: docker compose up -d --build
       - run: python3 scripts/container_smoke.py --restart-compose
+      - name: Scan coordinator filesystem and all layers
+        run: |
+          image_id="$(docker inspect --format '{{.Image}}' "$(docker compose ps --quiet web)")"
+          bash scripts/scan_ci.sh "$image_id"
       - if: failure()
         run: docker compose logs --tail 60 web
       - if: always()
@@ -60,6 +77,10 @@ jobs:
           docker build --platform linux/amd64 -t mathmesh-lean:4.19.0 verifier
           image_id="$(docker image inspect mathmesh-lean:4.19.0 --format '{{.Id}}')"
           python3 scripts/worker_smoke.py --image "$image_id"
+      - name: Scan trusted worker filesystem and all layers
+        run: |
+          image_id="$(docker image inspect mathmesh-lean:4.19.0 --format '{{.Id}}')"
+          bash scripts/scan_ci.sh "$image_id"
   secrets:
     name: Secret scan
     runs-on: ubuntu-24.04

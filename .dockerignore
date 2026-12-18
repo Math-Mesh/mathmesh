@@ -12,3 +12,9 @@ __pycache__
 backups
 logs
 .ruff_cache
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.key
+**/*.mmbak
+**/.mathmesh-private-*
