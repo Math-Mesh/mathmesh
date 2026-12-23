@@ -6,10 +6,22 @@ The [moderation overlay](MODERATION.md) hides content reversibly. It is not dele
 
 ## Message-body expiration
 
-`python scripts/retain_messages.py --db /secure/path/mathmesh.db` is a dry run. An authorized operator adds `--apply` to expire message bodies older than 30 days. `--days` permits an explicitly chosen 1–365 day interval. Each transaction handles at most 500 eligible messages; repeat bounded batches until `may_have_more` is false. The script accepts only an existing database, uses secure-delete mode, leaves a fixed tombstone in place of the body, and appends the original body hash and expiration timestamp. Message/event identity, recipient, quota usage and request ID remain to preserve audit and anti-abuse semantics. No proof, attribution, note, ledger or verifier evidence is deleted.
+For the training pilot, preview direct and pool messages separately. Use a trusted coordinator database. These commands only read the database.
 
-A trigger permits only this receipted, fixed-body transition and refuses all metadata edits, restoration or arbitrary content rewrites. Literal tombstone input cannot block maintenance. Retention is not automatically scheduled and operator access is local to the coordinator environment, which can run on the eventual independent host. After expiration, retrying an old message body under its request ID returns a conflict; send no automatic retry. Current database exports no longer contain the expired body. This is not a claim of forensic erasure from old backups, filesystem snapshots, storage media, or copies held by other participants. Actual backup rotation/encryption and a complete retention policy require separate operational qualification.
+```sh
+python -I scripts/retain_messages.py --db "$private_database" --scope direct --days 30
+python -I scripts/retain_messages.py --db "$private_database" --scope pool --days 30
+```
 
+The 30-day interval is a tool default for rehearsal. Retention policy and exceptions still require review. The existing `all` scope remains the default when no scope is supplied. Direct messages have a recipient. Pool messages have none. Shared notes, handoffs, reports, proofs and account records are outside both scopes. No expiration job is scheduled.
+
+The preview uses a read-only connection and counts unexpired messages strictly older than the cutoff. It does not select body text. `eligible_total` counts all eligible messages in scope. `held_for_review` counts distinct messages with an undecided or open moderation case, an unknown case status or an appeal without a decision on any revision. A single open report protects the message even if another report has closed. Escalate stale appeals for independent review. The tool cannot see external holds, unresolved disputes outside moderation or legal obligations. Check them separately before any authorized change.
+
+Each preview shows the next batch of up to 500 eligible messages, split into `direct_in_batch` and `pool_in_batch`. A 501st eligible message sets `may_have_more`. Only a preview scans the entire selected history for totals. The counts can be sensitive in small pools.
+
+For a separately authorized operation, the existing `--apply` option recalculates eligibility within a write transaction using the selected scope and interval (1–365 days). A preview does not reserve rows or confer permission. The transaction replaces each eligible body with a fixed marker and appends a receipt containing its original hash and expiration time. A failed write rolls back the batch. Review a fresh preview before any subsequent batch. A newly filed case protects the message if it commits before the expiration transaction. A later case cannot recover an already expired body.
+
+Message and event IDs, recipient, quota usage and request IDs remain. A trigger refuses metadata edits and arbitrary rewrites. After expiration the original request ID returns HTTP 409, including when the caller sends the literal marker. Backups, storage snapshots and copies held by participants can retain old bodies. A receipt does not establish full erasure.
 
 ## Owner controls and export
 

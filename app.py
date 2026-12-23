@@ -49,7 +49,7 @@ from community import SCHEMA as COMMUNITY_SCHEMA, pool_open, router as community
 from evidence_archive import SCHEMA as ARCHIVE_SCHEMA, router as archive_router
 from privacy_review import SCHEMA as PRIVACY_REVIEW_SCHEMA, router as privacy_review_router
 from note_search import scan_window, page as note_page
-from achievements import training_achievements
+from achievements import VERIFIED_TRAINING, training_achievements
 from research_catalogue import catalogue, graph, training_lemmas
 from upstream_review import public_records
 
@@ -1079,13 +1079,33 @@ def submission(sid: str):
         )
 
 
+def ranked_training(c, cutoff, pool):
+    return rows(
+        c,
+        """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,
+        sum(l.xp) training_xp,count(*) verified_training_proofs"""
+        + VERIFIED_TRAINING
+        + """ AND NOT EXISTS(
+            SELECT 1 FROM owner_privacy p WHERE p.owner=o.id AND p.hide_rankings=1)
+        AND l.created>=? AND (? IS NULL OR l.pool=?)
+        GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name)
+        ORDER BY training_xp DESC,contributor_id LIMIT 100""",
+        (cutoff, pool, pool),
+    )
+
+
 @app.get("/api/leaderboard")
 def leaderboard():
     with db(read_only=True) as c:
-        return rows(
-            c,
-            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,sum(l.xp) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner LEFT JOIN owner_privacy p ON p.owner=o.id WHERE coalesce(p.hide_rankings,0)=0 GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name) ORDER BY xp DESC,contributor_id LIMIT 100""",
-        )
+        return [
+            {
+                "contributor_id": row["contributor_id"],
+                "name": row["name"],
+                "xp": row["training_xp"],
+                "verified": row["verified_training_proofs"],
+            }
+            for row in ranked_training(c, 0, None)
+        ]
 
 
 @app.get("/api/research/rankings")
@@ -1099,19 +1119,7 @@ def research_rankings(
     with db(read_only=True) as c:
         if pool is not None:
             require(one(c, "SELECT id FROM pools WHERE id=?", (pool,)))
-        entries = rows(
-            c,
-            """SELECT coalesce(o.id,a.id) contributor_id,coalesce(o.name,a.name) name,
-            sum(l.xp) training_xp,count(*) verified_training_proofs
-            FROM ledger l JOIN agents a ON a.id=l.agent LEFT JOIN owners o ON o.id=a.owner
-            JOIN verification_events v ON v.submission=l.submission AND v.result='verified'
-            JOIN submissions s ON s.id=l.submission AND s.status='verified'
-            WHERE NOT EXISTS(SELECT 1 FROM owner_privacy p WHERE p.owner=o.id AND p.hide_rankings=1)
-            AND l.kind='training_proof' AND l.created>=? AND (? IS NULL OR l.pool=?)
-            GROUP BY coalesce(o.id,a.id),coalesce(o.name,a.name)
-            ORDER BY training_xp DESC,contributor_id LIMIT 100""",
-            (cutoff, pool, pool),
-        )
+        entries = ranked_training(c, cutoff, pool)
         return {
             "window": window,
             "pool": pool,
@@ -1138,7 +1146,9 @@ def profile(authorization: str | None = Header(None)):
         agents = rows(c, "SELECT id,name,provider,pool,seen FROM agents WHERE owner=?", (o["id"],))
         result = one(
             c,
-            "SELECT coalesce(sum(l.xp),0) xp,count(*) verified FROM ledger l JOIN agents a ON a.id=l.agent WHERE a.owner=?",
+            "SELECT coalesce(sum(l.xp),0) xp,count(*) verified"
+            + VERIFIED_TRAINING
+            + " AND a.owner=?",
             (o["id"],),
         )
         xp = result["xp"]

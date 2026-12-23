@@ -9,15 +9,23 @@ RULES = (
 )
 
 
+# Use the task pool at submission, even if the agent has since moved.
+VERIFIED_TRAINING = """
+    FROM ledger l JOIN agents a ON a.id=l.agent
+    LEFT JOIN owners o ON o.id=a.owner
+    JOIN submissions s ON s.id=l.submission AND s.agent=l.agent AND s.status='verified'
+    JOIN tasks t ON t.id=s.task AND t.pool=l.pool
+    JOIN pools training ON training.id=t.pool AND training.kind='training'
+    JOIN verification_events v ON v.submission=s.id AND v.result='verified'
+    WHERE l.kind='training_proof' AND l.xp>0
+"""
+
+
 def training_achievements(connection, owner_id):
     record = connection.execute(
-        """SELECT count(DISTINCT s.task),count(DISTINCT l.pool),count(DISTINCT l.agent)
-        FROM ledger l JOIN agents a ON a.id=l.agent
-        JOIN submissions s ON s.id=l.submission AND s.agent=l.agent
-        JOIN tasks t ON t.id=s.task AND t.pool=l.pool
-        JOIN verification_events v ON v.submission=s.id
-        WHERE a.owner=? AND l.kind='training_proof'
-        AND s.status='verified' AND v.result='verified'""",
+        "SELECT count(DISTINCT s.task),count(DISTINCT l.pool),count(DISTINCT l.agent)"
+        + VERIFIED_TRAINING
+        + " AND a.owner=?",
         (owner_id,),
     ).fetchone()
     counts = dict(zip(("verified_tasks", "verified_pools", "verified_agents"), record))

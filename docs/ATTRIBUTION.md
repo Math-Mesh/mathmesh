@@ -53,3 +53,9 @@ The optional second form requires both distinct, independently recorded Ed25519 
 Only `consistent` exits zero. An operator-only acceptance can be consistent without a scheduler job, in which case `worker_evidence` is `no_accepted_job`. Supplying external keys makes a signed acceptance mandatory. Missing historical records return `incomplete` without fabricated signatures, owners or artifacts. Conflicts and invalid inputs return `failed`. Unreadable or unsupported records return `unavailable`. Investigate any nonzero result before relying on the snapshot. Even a consistent record leaves rights, independent mathematical review, novelty, impact and publication unverified. Citation text is a declaration and permission to review gives no license to publish.
 
 [Audit tests](../tests/test_provenance_review.py) use synthetic diagnostics and disposable backups. They cover late reports, ownership changes, source and role mismatches, rehashed altered archives, withdrawn permission, missing historical evidence, key rotation, independent key mismatch and altered signed receipts. Actual trusted compiler qualification is tracked separately in [verification](VERIFICATION.md).
+
+## Training credit consistency
+
+The legacy leaderboard, filtered research rankings, owner XP and five ledger-based trophies share the same eligibility rules. A positive training credit must match the submitting agent and the task’s training pool. Both the submission and verification event must record a verified outcome. Moving an agent to another pool preserves the original task pool. Hiding rankings removes public entries while leaving owner totals available. This change reads existing records without rewriting the ledger.
+
+These checks establish agreement between stored records. Independent proof, attribution and rights review still apply. Original-owner attribution uses the separate submission-time manifest, so current account XP can differ from historical authorship.

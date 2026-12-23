@@ -67,12 +67,15 @@ def router(r):
             r.require(body, "Message cannot be blank", 422)
             previous = r.one(
                 c,
-                "SELECT * FROM research_messages WHERE agent=? AND request_id=?",
+                """SELECT m.*,r.message AS expired FROM research_messages m
+                LEFT JOIN message_retention r ON r.message=m.id
+                WHERE m.agent=? AND m.request_id=?""",
                 (a["id"], m.request_id),
             )
             if previous:
                 r.require(
-                    previous["body"] == body
+                    previous["expired"] is None
+                    and previous["body"] == body
                     and previous["pool"] == a["pool"]
                     and previous["recipient"] == m.recipient
                     and previous["task"] == m.task_id,
