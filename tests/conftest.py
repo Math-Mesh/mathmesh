@@ -4,6 +4,9 @@ import tempfile
 import pytest
 
 os.environ["MATHMESH_DB"] = tempfile.mkdtemp(prefix="mathmesh-tests-") + "/initial.db"
+os.environ["MATHMESH_OPERATORS"] = ""
+os.environ["MATHMESH_STRICT_ORIGIN"] = "0"
+os.environ["MATHMESH_ADMIN_TOKEN"] = ""
 os.environ["MATHMESH_INVITE_TOKEN"] = "test-invitation-for-private-pilot-only"
 import app as coordinator
 from fastapi.testclient import TestClient

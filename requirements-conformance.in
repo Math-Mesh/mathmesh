@@ -1,0 +1,2 @@
+# Optional reference-client qualification only; not a coordinator runtime dependency.
+mcp>=2,<3
