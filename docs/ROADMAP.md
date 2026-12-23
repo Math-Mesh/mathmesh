@@ -67,3 +67,7 @@ The [offline review tool](IMAGE_REVIEW.md#offline-advisory-comparison) reconcile
 ## December 17 recovery and privacy
 
 [Restore review signals](../deploy/RECOVERY.md#review-signals) flag potential reversals of access, privacy, message expiration, dispatch and review decisions. The read-only report keeps aggregate differences private. Independent custody, policy approval, reconciliation of external decisions and a real offsite drill remain open.
+
+## December 22 operational research measurement
+
+The private [offline research metrics tool](RESEARCH_METRICS.md) separates incoming work from unverified reports and recorded training verifications, tracks artifact/manifest presence and wall-clock turnaround, and refuses unsafe or unsupported snapshots. It exposes no individual ranks or scientific-impact score. Independent mathematical/rights review, policy, external-agent measurements and hosting remain open.
