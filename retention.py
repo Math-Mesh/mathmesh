@@ -47,9 +47,12 @@ WITH aged AS (
 )
 """
 _CANDIDATES = _REVIEW + "SELECT id,directed FROM aged WHERE NOT held ORDER BY id LIMIT 501"
-_TOTALS = _REVIEW + """
+_TOTALS = (
+    _REVIEW
+    + """
 SELECT count(*) FILTER (WHERE held), count(*) FILTER (WHERE NOT held) FROM aged
 """
+)
 
 
 def expire_messages(path, instant, days=30, apply=False, *, scope="all"):
