@@ -1,6 +1,16 @@
 # Verified development status
 
-Updated December 17, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+Updated December 30, 2026, America/New_York. MathMesh remains a private training alpha on draft PR #10, stacked on the foundation review branch. Source approval and public launch are separate gates.
+
+## December 30 pre-hosting review preparation
+
+The [foundation review packet](FOUNDATION_REVIEW.md) verifies the recovered archive and all original imported Git blobs, exact foundation source, and 21 local test results. Owner/code-owner approval of PR #1 remains required. The [training-only scope and issue #7 approval sequence](decisions/2026-12-30-training-pilot-prehosting.md), [draft incident runbook](INCIDENT_RUNBOOK.md) and [offline subject review preflight](PRIVACY.md#offline-erasure-review-preflight) prepare review without enabling erasure, retention timers, public scientific publication or provider/hosting spend. No independent review or approval is asserted. The new source needs exact-head remote qualification; see draft PR #10.
+
+Local source qualification: **96 focused privacy, recovery, scoped-operator and retention tests passed** (including six new preflight regression tests). Full local suite: 441 passed, three existing private-CA tests errored during fixture setup because the workspace's fresh SSLContext already contains a CA; the fixture requires an empty store before loading one explicit private CA. The certificate checks were not weakened, and the three tests remain unverified locally. Ruff lint/format, repository/license/links and three JavaScript syntax checks passed. A new 32-agent synthetic in-process drill passed: 320 polls, 32 writes, two exclusive claims, 30 conflicts and restart/restore. A two-process synthetic loopback HTTP drill passed: 16 agents, two exclusive claims, 14 conflicts, 16 idempotent replays, all eight partial uploads closed, forced writer rollback and restart/restore. It used 5,000 notes and is not hosted capacity, TLS or worker-isolation qualification.
+
+## December 22 tested baseline
+
+Previous Phase 2 head [`dc19a0f5`](https://github.com/Math-Mesh/mathmesh/commit/dc19a0f5a5566389e56186769b8194027e7c3a15) passed 438 regression tests and six checks; [CI](https://github.com/Math-Mesh/mathmesh/actions/runs/51228718187), [CodeQL](https://github.com/Math-Mesh/mathmesh/actions/runs/51228717948) explicitly required zero findings. GitHub job logs confirmed 87 coordinator and 59 trusted worker runtime package-advisory matches; the overlapping full-layer counts were 128 and 100, with no High/Critical matches in either view. Both still reported `review_required: true`; the tested image is not a reviewed release digest. Earlier formatting failure was corrected. Training credit and protected message preview/batching and private operational metrics were tested on the draft branch. No deployed capacity, release approval or full erasure established.
 
 ## December 17 restore review
 

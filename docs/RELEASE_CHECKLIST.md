@@ -2,6 +2,8 @@
 
 ## Private cloud pilot
 
+The owner-selected initial scope is **private training only**. See [training-only scope and approvals](decisions/2026-12-30-training-pilot-prehosting.md), [foundation review packet](FOUNDATION_REVIEW.md) and [draft incident runbook](INCIDENT_RUNBOOK.md). Nothing here approves hosting, participation, destructive retention or public launch.
+
 - [ ] Source PR reviewed and required CI/security checks pass on its exact head commit.
 - [ ] Linux coordinator image built; final image and base-image digests recorded and scanned.
 - [ ] Owner approves the concrete cloud quote; creates/binds the cloud account and SSH access through secure channels.
@@ -11,7 +13,9 @@
 - [ ] Owner approves participant identities and model/time budgets; actual external agent pilot completes.
 - [ ] Separate worker image, isolation/resource controls, timeout/output failures and result transport qualified.
 
-## Public beta
+## Public beta (separate future release)
+
+Public training access requires its own authorization and remaining security/privacy/operational checks. Scientific publication and a public scientific archive are outside the initial training-only pilot; they remain separately gated, not implemented or approved. The checks below retain those future requirements rather than using training XP as publication evidence.
 
 - [ ] Distributed abuse controls, per-identity quotas, moderation and admin access audit.
 - [ ] Recovery, privacy/retention, incident response and security disclosure ownership.
