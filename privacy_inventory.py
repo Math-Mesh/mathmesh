@@ -274,6 +274,12 @@ def _snapshot_identity(path):
 
 def inventory(snapshot, owner_id):
     """Inspect a trusted, offline backup only. Return no records, identifiers or credentials."""
+    counts, _ = _inspect_subject(snapshot, owner_id)
+    return counts
+
+
+def _inspect_subject(snapshot, owner_id):
+    """Return counts and the matched database identifier for private packet binding."""
     if not isinstance(owner_id, str) or not re.fullmatch("[A-Za-z0-9_-]{1,80}", owner_id):
         raise InventoryError("Invalid owner ID.")
     try:
@@ -291,7 +297,10 @@ def inventory(snapshot, owner_id):
                 or c.execute("PRAGMA foreign_key_check").fetchone()
             ):
                 raise InventoryError("Backup consistency check failed.")
-            if not c.execute("SELECT 1 FROM owners WHERE id=?", (owner_id,)).fetchone():
+            subject = c.execute(
+                "SELECT id FROM owners WHERE id=? COLLATE BINARY", (owner_id,)
+            ).fetchone()
+            if not subject:
                 raise InventoryError("Owner absent from this snapshot.")
             _check_participants(c)
             counts = {
@@ -312,7 +321,7 @@ def inventory(snapshot, owner_id):
         raise InventoryError(
             "Cannot inspect this snapshot. Check file, schema and manifests."
         ) from None
-    return {
+    result = {
         "version": 1,
         "read_only": True,
         "scope": "structured_links_in_one_offline_snapshot",
@@ -328,6 +337,7 @@ def inventory(snapshot, owner_id):
         "erasure_complete": False,
         "mutation_authorized": False,
     }
+    return result, subject[0]
 
 
 def main():

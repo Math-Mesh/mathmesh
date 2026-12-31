@@ -45,4 +45,18 @@ Run before provisioning using only disposable fixtures; repeat on the chosen iso
 | Unknown retention or disclosure obligation | Escalation to independent privacy/legal reviewer; no invented authorization or closure. |
 | Unexpected public gateway access | All participation shut; selected firewall, proxy, TLS and logs checked in real deployment; no DNS change by this exercise. |
 
-The current tests cover individual application safeguards, not an actual staffed response or external gateway. No exercise is marked as performed by this document.
+## Automated rehearsal
+
+From a reviewed checkout with the development dependencies installed, run the following command.
+
+```sh
+python -I scripts/qualify_incident.py
+```
+
+The rehearsal accepts no arguments. It runs two fresh coordinator processes in sequence, creates a temporary database and synthetic credentials, and ignores inherited MathMesh settings. The application tests use an in-process HTTP client. No port is opened, participant database is selected, model is called or proof is executed. The [regression tests](../tests/test_incident_drill.py) repeat the exercise and check that a supplied external target is refused.
+
+1. The first process registers synthetic participants, sends a direct message, submits a training fixture, leases a job and takes a backup. It sets the global dispatch allowance to zero and verifies that the existing lease survives. It then disables the worker, checks that a late signed result is refused, records a message dispute and retires the sender.
+2. The second process starts with registration disabled and a replacement moderation key. It verifies refusal of the previous key and an unexpected Host, checks moderation and appeals access separately, and previews the disputed message without applying expiration. The job must be expired, the submission pending and the credit ledger empty.
+3. The parent runs the [offline comparison](../deploy/RECOVERY.md#review-signals). The older backup must flag missing protections, including the disputed message hold and the worker lease. A separate current copy must match. Neither comparison may authorize resumption.
+
+Exit zero and a JSON report confirm that these synthetic checks passed. A nonzero exit requires investigation before relying on the exercise. The actual incident lead, backup, independent reviewers and custodians still need to rehearse decisions and escalation together. Real network isolation, notification obligations, staffing, offsite recovery and permission to reopen remain outside this test.

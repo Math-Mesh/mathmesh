@@ -7,7 +7,10 @@ import json
 from pathlib import Path
 import sys
 
-from privacy_inventory import InventoryError, _SCOPE, _snapshot_identity, inventory
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from privacy_inventory import InventoryError, _SCOPE, _snapshot_identity, _inspect_subject
 
 # Classifications are review queues, NOT authorized per-record dispositions.
 # Keep this explicit: when the inventory mapping changes, a reviewer must classify
@@ -82,7 +85,7 @@ def preflight(snapshot, owner_id):
         identity = _snapshot_identity(path)
         before = _hash_file(path)
         policy = _hash_file(POLICY_PATH)
-        scoped = inventory(path, owner_id)
+        scoped, matched_id = _inspect_subject(path, owner_id)
         if (
             identity != _snapshot_identity(path)
             or before != _hash_file(path)
@@ -115,10 +118,10 @@ def preflight(snapshot, owner_id):
         "mutation_authorized": False,
         "erasure_complete": False,
     }
-    # Do not expose the subject ID or a standalone hash of it. The packet digest
-    # distinguishes owners even if all counts are equal, and binds the snapshot/policy.
+    # Only the database identity matched in the count transaction enters the packet
+    # fingerprint. Operator input is solely a lookup key. Never emit a bare ID.
     packet["review_packet_sha256"] = hashlib.sha256(
-        _canonical({"subject": owner_id, "packet": packet})
+        _canonical({"subject": matched_id, "packet": packet})
     ).hexdigest()
     return packet
 

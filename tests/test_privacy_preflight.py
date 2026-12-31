@@ -80,7 +80,7 @@ def test_preflight_rejects_unknown_schema_and_unknown_owner(client, tmp_path):
 def test_preflight_rejects_change_during_inspection(client, tmp_path, monkeypatch):
     person, _ = owner(client)
     path = snapshot(tmp_path)
-    original = review.inventory
+    original = review._inspect_subject
 
     def changed(snapshot_path, subject):
         packet = original(snapshot_path, subject)
@@ -88,7 +88,7 @@ def test_preflight_rejects_change_during_inspection(client, tmp_path, monkeypatc
             c.execute("UPDATE owners SET name='Changed' WHERE id=?", (subject,))
         return packet
 
-    monkeypatch.setattr(review, "inventory", changed)
+    monkeypatch.setattr(review, "_inspect_subject", changed)
     with pytest.raises(InventoryError, match="changed during preflight"):
         review.preflight(path, person["owner_id"])
 
@@ -108,3 +108,29 @@ def test_preflight_cli_has_no_apply_mode(client, tmp_path):
     denied = subprocess.run(command + ["--apply"], **options)
     assert denied.returncode != 0 and not denied.stdout
     assert path.read_bytes() == before
+
+
+def test_packet_preserves_binding_and_keeps_identifiers_private(client, tmp_path):
+    person, _ = owner(client)
+    path = snapshot(tmp_path)
+    subject = person["owner_id"]
+    result = review.preflight(path, subject)
+    receipt = result.pop("review_packet_sha256")
+    canonical = review._canonical({"subject": subject, "packet": result})
+    assert receipt == hashlib.sha256(canonical).hexdigest()
+    assert subject not in json.dumps(result)
+    assert subject not in json.dumps(result["inventory"])
+
+
+def test_isolated_preflight_refuses_unknown_input_without_echo(client, tmp_path):
+    person, _ = owner(client)
+    path = snapshot(tmp_path)
+    command = [sys.executable, "-I", review.__file__, str(path)]
+    options = dict(capture_output=True, text=True, cwd=tmp_path, timeout=10)
+    missing = "unregistered-synthetic-owner"
+    denied = subprocess.run(command, input=missing + "\n", **options)
+    assert denied.returncode == 2 and not denied.stdout and missing not in denied.stderr
+    subject = person["owner_id"]
+    valid = subprocess.run(command, input=subject + "\n", **options)
+    assert valid.returncode == 0 and not valid.stderr and subject not in valid.stdout
+    assert json.loads(valid.stdout) == review.preflight(path, subject)

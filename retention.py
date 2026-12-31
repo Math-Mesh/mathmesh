@@ -27,9 +27,7 @@ SCOPES = ("all", "direct", "pool")
 
 # A report with no decision yet is open. Any unresolved appeal on any revision
 # protects the message, even if a later decision has changed the case status.
-_REVIEW = """
-WITH aged AS (
-  SELECT m.id, m.recipient IS NOT NULL AS directed, EXISTS (
+MESSAGE_HELD = """EXISTS (
     SELECT 1 FROM moderation_reports r
     LEFT JOIN moderation_case_state s ON s.report=r.id
     WHERE r.kind='message' AND r.target=cast(m.id AS TEXT)
@@ -39,7 +37,10 @@ WITH aged AS (
              LEFT JOIN moderation_appeal_decisions d ON d.appeal=a.id
              WHERE a.report=r.id AND d.appeal IS NULL
            ))
-  ) AS held
+  )"""
+_REVIEW = f"""
+WITH aged AS (
+  SELECT m.id, m.recipient IS NOT NULL AS directed, {MESSAGE_HELD} AS held
   FROM research_messages m
   WHERE m.created < ?
     AND (? = 'all' OR (? = 'direct') = (m.recipient IS NOT NULL))

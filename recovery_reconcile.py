@@ -12,7 +12,7 @@ if __name__ == "__main__" and sys.flags.isolated:
     # In isolated mode load the reviewed sibling module from this checkout only.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from retention import TOMBSTONE
+from retention import MESSAGE_HELD, TOMBSTONE
 from privacy_inventory import (
     _check_schema,
     _COLUMNS,
@@ -184,6 +184,17 @@ def _review_signals(reference, restored, tables):
         return _aligned(reference, restored, query, width)
 
     flags = _expiry_signals(reference, restored)
+    # Compare retained, protected message identities independently of the age cutoff.
+    held = f"""
+        SELECT m.id,m.agent,m.pool,m.recipient,m.task,m.request_id,m.created
+        FROM research_messages m
+        WHERE {MESSAGE_HELD}
+          AND NOT EXISTS (SELECT 1 FROM message_retention WHERE message=m.id)
+        ORDER BY m.id
+    """
+    flags["lost_message_holds"] = sum(
+        current is not None and current != old for current, old in pairs(held)
+    )
     for name, query in (
         ("owner_credentials", "SELECT id,secret FROM owners ORDER BY id"),
         ("agent_credentials", "SELECT id,secret FROM agents ORDER BY id"),
@@ -238,6 +249,14 @@ def _review_signals(reference, restored, tables):
         for current, old in pairs(usage, 3)
     )
     if "signed_workers" in tables:
+        # A zero dispatch cap blocks new jobs but cannot invalidate a revived lease.
+        leases = """
+            SELECT id,submission,worker,key_id,envelope,expires
+            FROM signed_jobs WHERE state='leased' ORDER BY id
+        """
+        flags["unsupported_worker_leases"] = sum(
+            old is not None and old != current for current, old in pairs(leases)
+        )
         workers = "SELECT id,enabled,public_key FROM signed_workers ORDER BY id"
         flags["unsupported_enabled_workers"] = sum(
             old is not None and old[0] == 1 and old != current for current, old in pairs(workers)
