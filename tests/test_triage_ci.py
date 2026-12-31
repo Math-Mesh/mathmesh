@@ -155,3 +155,74 @@ def test_osv_limits_apply_before_materialization(tmp_path, monkeypatch, limit):
     monkeypatch.setattr(ci, limit, 16)
     with pytest.raises(ValueError):
         ci.read_osv(path, {KEY})
+
+
+def test_linked_notice_requires_source_release_binary_and_reverse_link(tmp_path):
+    from copy import deepcopy
+
+    doc = record(True)
+    notice_key = "USN-1000-1"
+    doc["related"] = [notice_key]
+    notice = dict(record(True), id=notice_key, upstream=[doc["id"]])
+    path = tmp_path / "notices.tar.xz"
+    with tarfile.open(path, "w:xz") as tar:
+        data = json.dumps(notice).encode()
+        entry = tarfile.TarInfo("osv/usn/" + notice_key + ".json")
+        entry.size = len(data)
+        tar.addfile(entry, BytesIO(data))
+    matched = ci.read_osv(path, ci.linked_notices(doc), notices=True)
+    assert ci.corroborated(ROW, "private-source", doc, matched)
+    for field in ("source", "ecosystem", "binary", "upstream", "withdrawn", "fix"):
+        bad = deepcopy(notice)
+        entry = bad["affected"][0]
+        if field == "source":
+            entry["package"]["name"] = "other"
+        elif field == "ecosystem":
+            entry["package"]["ecosystem"] = "Ubuntu:22.04:LTS"
+        elif field == "binary":
+            entry["ecosystem_specific"]["binaries"][0]["binary_version"] = "4"
+        elif field == "fix":
+            entry["ranges"][0]["events"][1]["fixed"] = "4"
+        elif field == "withdrawn":
+            bad["withdrawn"] = "example"
+        else:
+            bad["upstream"] = []
+        assert not ci.corroborated(ROW, "private-source", doc, {notice_key: bad})
+    counts = ci.summarize(
+        [ROW, dict(ROW, version="1")], {"private-bin": "private-source"}, {KEY: doc}, set(), matched
+    )
+    assert counts["notice_corroborated_matches"] == 1
+    assert counts["pending_cvss_v3_ids"] == {"unknown": 1}
+
+
+@pytest.mark.parametrize(
+    ("vector", "score"),
+    [
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 98),
+        ("CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", 100),
+        ("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", 78),
+        ("CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N", 54),
+        ("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:N", 0),
+        ("CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/I:L", None),
+        ("CVSS:3.1/AV:P/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:X", None),
+        ("CVSS:4.0/AV:N", None),
+    ],
+)
+def test_base_vectors(vector, score):
+    from scripts.advisory_priority import base_tenths
+
+    assert base_tenths(vector) == score
+
+
+def test_priorities_are_distinct_from_base_score_and_kev():
+    doc = record()
+    doc["severity"].append(
+        {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}
+    )
+    args = ([ROW, ROW], {"private-bin": "private-source"}, {KEY: doc}, set())
+    counts = ci.summarize(*args)
+    assert counts["ubuntu_priority_ids"] == {"high": 1}
+    assert counts["cvss_v3_ids"] == counts["pending_cvss_v3_ids"] == {"critical": 1}
+    assert counts["kev_ids"] == 0
+    doc["severity"].append({"type": "CVSS_V3", "score": "unknown"})
+    assert ci.summarize(*args)["cvss_v3_ids"] == {"unknown": 1}

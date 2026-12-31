@@ -14,9 +14,11 @@ import traceback
 
 from scripts import review_advisories as audit
 from scripts.scan_image import check_age
+from scripts.advisory_priority import band
 
 ECOSYSTEM = "Ubuntu:24.04:LTS"
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+USN = re.compile(r"USN-[0-9]+-[0-9]+")
 PRIORITIES = ("critical", "high", "medium", "low", "negligible")
 STATES = ("open", "binary_fix_matches", "compare_fix", "manual")
 require = audit.require
@@ -43,7 +45,7 @@ def expanded_size(path):
     return expanded
 
 
-def read_osv(path, wanted):
+def read_osv(path, wanted, *, notices=False):
     """Read selected regular files in memory. Never unpack an archive into the runner."""
     expanded = expanded_size(path)
     selected = 0
@@ -54,7 +56,7 @@ def read_osv(path, wanted):
             require(0 <= member.size and member.offset_data + member.size <= expanded)
             require(len(archive.members) <= 500_000)
             name = Path(member.name).name.upper()
-            match = CVE.search(name)
+            match = (USN if notices else CVE).search(name)
             # Bulk exports can add a prefix or suffix to the filename. Bind the
             # record to the exact identity in its payload as well as the name.
             if not match:
@@ -68,7 +70,7 @@ def read_osv(path, wanted):
             require(selected <= MAX_SELECTED)
             with archive.extractfile(member) as stream:
                 doc = json.load(stream)
-            require(doc["id"] == "UBUNTU-" + key)
+            require(doc["id"] == (key if notices else "UBUNTU-" + key))
             docs[key] = doc
     print(f"OSV archive candidates: {candidates}, matching records: {len(docs)}", flush=True)
     require(not wanted or docs)
@@ -107,9 +109,49 @@ def classify(row, source, doc):
     return "compare_fix"
 
 
-def summarize(rows, sources, docs, kev):
+def linked_notices(doc):
+    return {key for key in (doc.get("related") or []) if USN.fullmatch(key)}
+
+
+def corroborated(row, source, doc, notices):
+    """Demand a two-way CVE/USN link, same release, source, fix and exact binary."""
+    if classify(row, source, doc) != "binary_fix_matches":
+        return False
+
+    def fix(record):
+        return next(
+            a["ranges"][0]["events"][1]["fixed"]
+            for a in record["affected"]
+            if a["package"]["name"] == source and a["package"]["ecosystem"] == ECOSYSTEM
+        )
+
+    for key in linked_notices(doc):
+        notice = notices.get(key)
+        if (
+            notice
+            and doc["id"] in (notice.get("upstream") or [])
+            and classify(row, source, notice) == "binary_fix_matches"
+            and fix(doc) == fix(notice)
+        ):
+            return True
+    return False
+
+
+def summarize(rows, sources, docs, kev, notices=None):
     ids = {row["id"] for row in rows}
-    counts = Counter(classify(r, sources.get(r["package"]), docs.get(r["id"])) for r in rows)
+    counts = Counter()
+    confirmed = 0
+    open_ids = set()
+    for row in rows:
+        source = sources.get(row["package"])
+        doc = docs.get(row["id"])
+        status = classify(row, source, doc)
+        counts[status] += 1
+        if status == "binary_fix_matches" and corroborated(row, source, doc, notices or {}):
+            confirmed += 1
+        else:
+            open_ids.add(row["id"])
+    bands = {key: band(docs.get(key, {})) for key in ids}
     priority = Counter()
     for key in ids:
         ratings = [
@@ -124,6 +166,9 @@ def summarize(rows, sources, docs, kev):
         "kev_ids": len(ids & kev),
         "missing_osv_ids": len(ids - docs.keys()),
         "ubuntu_priority_ids": dict(priority),
+        "cvss_v3_ids": dict(Counter(bands.values())),
+        "pending_cvss_v3_ids": dict(Counter(bands[k] for k in open_ids)),
+        "notice_corroborated_matches": confirmed,
         "package_matches": {k: counts[k] for k in STATES},
     }
 
@@ -161,10 +206,16 @@ def triage(report, image, folder, now):
     with path.open("rb") as stream:
         osv_hash = hashlib.file_digest(stream, "sha256").hexdigest()
     docs = read_osv(path, ids)
+    wanted = set()
+    for _, row in rows:
+        doc = docs.get(row["id"])
+        if classify(row, sources.get(row["package"]), doc) == "binary_fix_matches":
+            wanted.update(linked_notices(doc))
+    notices = read_osv(path, wanted, notices=True) if wanted else {}
     views = {}
     for scope in audit.SCOPES:
         view = [r for s, r in rows if s == scope]
-        views[scope] = summarize(view, sources, docs, kev)
+        views[scope] = summarize(view, sources, docs, kev, notices)
         views[scope]["inventory_sha256"] = meta["scopes"][scope]["inventory_sha256"]
     return {
         "image": image,
