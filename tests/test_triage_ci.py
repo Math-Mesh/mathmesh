@@ -133,3 +133,16 @@ def test_error_does_not_publish_private_data(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="incomplete") as error:
         ci.main()
     assert "private-detail" not in str(error.value) + capsys.readouterr().out
+
+
+def test_export_filename_variants_and_missing_affected(tmp_path):
+    path = tmp_path / "osv.tar.xz"
+    with tarfile.open(path, "w:xz") as tar:
+        data = json.dumps({"id": "UBUNTU-" + KEY, "severity": None}).encode()
+        entry = tarfile.TarInfo("osv/ubuntu-" + KEY.lower() + ".osv.json")
+        entry.size = len(data)
+        tar.addfile(entry, BytesIO(data))
+    docs = ci.read_osv(path, {KEY})
+    counts = ci.summarize([ROW], {"private-bin": "private-source"}, docs, set())
+    assert counts["package_matches"]["manual"] == 1
+    assert counts["ubuntu_priority_ids"] == {"unknown": 1}

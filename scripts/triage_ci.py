@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 import tarfile
+import traceback
 
 from scripts import review_advisories as audit
 from scripts.scan_image import check_age
@@ -27,10 +28,18 @@ def current(stamp, now, days):
 def read_osv(path, wanted):
     """Read selected regular files in memory. Never unpack an archive into the runner."""
     docs = {}
+    candidates = 0
     with tarfile.open(path, "r:xz") as archive:
         for member in archive:
             require(member.offset_data + member.size <= 8 * 1024**3)
-            key = Path(member.name).name.removesuffix(".json").removeprefix("UBUNTU-")
+            name = Path(member.name).name.upper()
+            match = CVE.search(name)
+            # Bulk exports can add a prefix or suffix to the filename. Bind the
+            # record to the exact identity in its payload as well as the name.
+            if not match:
+                continue
+            candidates += 1
+            key = match.group()
             if key not in wanted:
                 continue
             require(member.isfile() and 0 < member.size <= 16 * 1024**2 and key not in docs)
@@ -38,6 +47,7 @@ def read_osv(path, wanted):
                 doc = json.load(stream)
             require(doc["id"] == "UBUNTU-" + key)
             docs[key] = doc
+    print(f"OSV archive candidates: {candidates}, matching records: {len(docs)}", flush=True)
     require(not wanted or docs)
     return docs
 
@@ -48,13 +58,13 @@ def classify(row, source, doc):
         return "manual"
     affected = [
         a
-        for a in doc["affected"]
+        for a in (doc.get("affected") or [])
         if a["package"]["name"] == source and a["package"]["ecosystem"] == ECOSYSTEM
     ]
     if len(affected) != 1:
         return "manual"
     item = affected[0]
-    ranges = item.get("ranges", [])
+    ranges = item.get("ranges") or []
     if len(ranges) != 1 or ranges[0].get("type") != "ECOSYSTEM":
         return "manual"
     events = ranges[0]["events"]
@@ -67,7 +77,7 @@ def classify(row, source, doc):
         or not events[1]["fixed"]
     ):
         return "manual"
-    binaries = item.get("ecosystem_specific", {}).get("binaries", [])
+    binaries = (item.get("ecosystem_specific") or {}).get("binaries") or []
     versions = {b["binary_version"] for b in binaries if b["binary_name"] == row["package"]}
     if versions == {row["version"]}:
         return "binary_fix_matches"
@@ -80,7 +90,7 @@ def summarize(rows, sources, docs, kev):
     priority = Counter()
     for key in ids:
         ratings = [
-            s["score"] for s in docs.get(key, {}).get("severity", []) if s["type"] == "Ubuntu"
+            s["score"] for s in (docs.get(key, {}).get("severity") or []) if s["type"] == "Ubuntu"
         ]
         label = ratings[0] if len(ratings) == 1 and ratings[0] in PRIORITIES else "unknown"
         priority[label] += 1
@@ -149,9 +159,17 @@ def main():
         folder = Path(sys.argv[1])
         report = json.loads((folder / "scan.json").read_bytes())
         result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc))
-    except Exception:
+    except Exception as error:
         # Raw input errors may include package details. Keep CI output aggregate-only.
-        raise SystemExit("Advisory comparison incomplete. Release remains blocked.") from None
+        lines = [
+            line
+            for frame, line in traceback.walk_tb(error.__traceback__)
+            if frame.f_code.co_filename == __file__
+        ]
+        kind = type(error).__name__
+        raise SystemExit(
+            f"Advisory comparison incomplete ({kind}, source lines {lines}). Release remains blocked."
+        ) from None
     print("Advisory evidence " + json.dumps(result, sort_keys=True))
 
 
