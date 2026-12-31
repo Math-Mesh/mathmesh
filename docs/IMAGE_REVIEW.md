@@ -51,3 +51,20 @@ python3 scripts/review_advisories.py "$private_scan" "$input_directory" "$new_re
 ```
 
 An exact version match means that the installed string equals the vendor's released version. Confirm the binary version in the corresponding security notice. Any other version needs manual comparison, including potentially newer builds. An index match only establishes that a version appears in a supplied pocket. Canonical's unaffected assessment concerns a particular source and suite. Review ambiguous mappings, high CVSS scores, missing scores and known exploitation independently. No KEV entry does not rule out exploitation. Deferred, ignored and untriaged entries remain open. The tool never suppresses the original findings, changes an image or grants release approval.
+
+## Bulk advisory comparison in CI
+
+Both container jobs now run [the offline comparison for CI](../scripts/triage_ci.py) after Grype. The [runner](../scripts/scan_ci.sh) collects the [Canonical OSV archive](https://security-metadata.canonical.com/osv/), [CISA KEV mirror](https://github.com/cisagov/kev-data) and Ubuntu indexes for the three Noble pockets above. All requests use public feed addresses and public index hashes. No request contains a finding, package identity or image ID. The private report stays in a restricted temporary directory on the disposable runner. The exit trap removes that directory on normal completion or command failure. There is no report upload.
+
+Read the two JSON lines from the **same job**. Match the image ID and both inventory hashes in `Image evidence` and `Advisory evidence`. Keep the OSV and KEV hashes, catalog date and signed release hashes with the job URL. The archive signer check applies only to Ubuntu package indexes. OSV and KEV use HTTPS and snapshot hashes. Verify their freshness and provenance independently for release. KEV dates older than 30 days and mutable index dates older than seven days fail this comparison. These are stale-input checks for CI, separate from release policy.
+
+Each view reports distinct CVE counts for KEV membership and Ubuntu priority. A zero KEV count means no catalog match in that snapshot. Each package-advisory match also has one of four outcomes under [Canonical's OSV semantics](https://documentation.ubuntu.com/security/security-updates/osv/).
+
+| Outcome | Review action |
+| --- | --- |
+| `open` | Canonical lists the Noble source with no fixed event. Check vendor status, reachability, remediation and isolation privately. |
+| `binary_fix_matches` | The record lists a fix and the exact installed binary version. Confirm the notice and source mapping independently. |
+| `compare_fix` | A fixed event exists. Check binary availability and Debian version ordering before making a decision. |
+| `manual` | Missing, withdrawn, ambiguous or unsupported evidence. Investigate privately. Absence from OSV cannot establish that a package is unaffected. |
+
+Start with any KEV match, critical or high priority, and missing or ambiguous evidence. Revisit all remaining rows, including older layers. Feed or integrity failures stop the job. A successful comparison never removes Grype findings, approves an exception or changes the separate clean-image requirement. Use the private process above for individual dispositions. Before release repeat on the immutable candidate, record exposure and mitigation evidence, and obtain independent review.

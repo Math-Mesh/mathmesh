@@ -1,0 +1,159 @@
+"""Join private Grype findings to bulk Ubuntu OSV and CISA KEV snapshots offline."""
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import tarfile
+
+from scripts import review_advisories as audit
+from scripts.scan_image import check_age
+
+ECOSYSTEM = "Ubuntu:24.04:LTS"
+CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
+PRIORITIES = ("critical", "high", "medium", "low", "negligible")
+STATES = ("open", "binary_fix_matches", "compare_fix", "manual")
+require = audit.require
+
+
+def current(stamp, now, days):
+    require(-timedelta(minutes=10) <= now - stamp <= timedelta(days=days))
+
+
+def read_osv(path, wanted):
+    """Read selected regular files in memory. Never unpack an archive into the runner."""
+    docs = {}
+    with tarfile.open(path, "r:xz") as archive:
+        for member in archive:
+            require(member.offset_data + member.size <= 8 * 1024**3)
+            key = Path(member.name).name.removesuffix(".json").removeprefix("UBUNTU-")
+            if key not in wanted:
+                continue
+            require(member.isfile() and 0 < member.size <= 16 * 1024**2 and key not in docs)
+            with archive.extractfile(member) as stream:
+                doc = json.load(stream)
+            require(doc["id"] == "UBUNTU-" + key)
+            docs[key] = doc
+    require(not wanted or docs)
+    return docs
+
+
+def classify(row, source, doc):
+    """OSV omissions can mean several things. Never infer unaffected or clear a row."""
+    if not doc or doc.get("withdrawn") or not source:
+        return "manual"
+    affected = [
+        a
+        for a in doc["affected"]
+        if a["package"]["name"] == source and a["package"]["ecosystem"] == ECOSYSTEM
+    ]
+    if len(affected) != 1:
+        return "manual"
+    item = affected[0]
+    ranges = item.get("ranges", [])
+    if len(ranges) != 1 or ranges[0].get("type") != "ECOSYSTEM":
+        return "manual"
+    events = ranges[0]["events"]
+    if events == [{"introduced": "0"}]:
+        return "open"
+    if (
+        len(events) != 2
+        or events[0] != {"introduced": "0"}
+        or set(events[1]) != {"fixed"}
+        or not events[1]["fixed"]
+    ):
+        return "manual"
+    binaries = item.get("ecosystem_specific", {}).get("binaries", [])
+    versions = {b["binary_version"] for b in binaries if b["binary_name"] == row["package"]}
+    if versions == {row["version"]}:
+        return "binary_fix_matches"
+    return "compare_fix"
+
+
+def summarize(rows, sources, docs, kev):
+    ids = {row["id"] for row in rows}
+    counts = Counter(classify(r, sources.get(r["package"]), docs.get(r["id"])) for r in rows)
+    priority = Counter()
+    for key in ids:
+        ratings = [
+            s["score"] for s in docs.get(key, {}).get("severity", []) if s["type"] == "Ubuntu"
+        ]
+        label = ratings[0] if len(ratings) == 1 and ratings[0] in PRIORITIES else "unknown"
+        priority[label] += 1
+    require(sum(counts[k] for k in STATES) == len(rows))
+    return {
+        "matches": len(rows),
+        "distinct_ids": len(ids),
+        "kev_ids": len(ids & kev),
+        "missing_osv_ids": len(ids - docs.keys()),
+        "ubuntu_priority_ids": dict(priority),
+        "package_matches": {k: counts[k] for k in STATES},
+    }
+
+
+def mapping(folder, names, now):
+    candidates = defaultdict(set)
+    indexes = {}
+    for pocket in audit.POCKETS:
+        text, metadata = audit.signed_index(folder, pocket)
+        if pocket != "noble":
+            current(parsedate_to_datetime(metadata["date"]), now, 7)
+        indexes[pocket] = metadata["release_sha256"]
+        for name, source, _ in audit.packages(text, names):
+            candidates[name].add(source)
+    return {k: next(iter(v)) for k, v in candidates.items() if len(v) == 1}, indexes
+
+
+def triage(report, image, folder, now):
+    meta = report["evidence"]
+    require(meta["image"] == image)
+    check_age(meta["database_built"])
+    rows = list(audit.scan_rows(report))
+    ids = {row["id"] for _, row in rows}
+    print("Validating CISA catalog", flush=True)
+    raw = (folder / "kev.json").read_bytes()
+    catalog = json.loads(raw)
+    kev = audit.kev_ids(catalog)
+    require(all(CVE.fullmatch(k) for k in kev))
+    stamp = datetime.fromisoformat(catalog["dateReleased"].replace("Z", "+00:00"))
+    current(stamp, now, 30)
+    print("Checking signed Ubuntu package indexes", flush=True)
+    sources, indexes = mapping(folder, {r["package"] for _, r in rows}, now)
+    print("Comparing Canonical OSV records", flush=True)
+    path = folder / "osv.tar.xz"
+    with path.open("rb") as stream:
+        osv_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    docs = read_osv(path, ids)
+    views = {}
+    for scope in audit.SCOPES:
+        view = [r for s, r in rows if s == scope]
+        views[scope] = summarize(view, sources, docs, kev)
+        views[scope]["inventory_sha256"] = meta["scopes"][scope]["inventory_sha256"]
+    return {
+        "image": image,
+        "release_approved": False,
+        "scopes": views,
+        "kev_date": stamp.isoformat(),
+        "kev_sha256": audit.digest(raw),
+        "osv_sha256": osv_hash,
+        "signed_releases": indexes,
+    }
+
+
+def main():
+    try:
+        folder = Path(sys.argv[1])
+        report = json.loads((folder / "scan.json").read_bytes())
+        result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc))
+    except Exception:
+        # Raw input errors may include package details. Keep CI output aggregate-only.
+        raise SystemExit("Advisory comparison incomplete. Release remains blocked.") from None
+    print("Advisory evidence " + json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
