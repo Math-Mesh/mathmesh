@@ -10,6 +10,7 @@ import pytest
 
 from scripts import triage_ci as ci
 
+
 KEY = "CVE-2000-1234"
 ROW = {
     "id": KEY,
@@ -146,3 +147,11 @@ def test_export_filename_variants_and_missing_affected(tmp_path):
     counts = ci.summarize([ROW], {"private-bin": "private-source"}, docs, set())
     assert counts["package_matches"]["manual"] == 1
     assert counts["ubuntu_priority_ids"] == {"unknown": 1}
+
+
+@pytest.mark.parametrize("limit", ["MAX_EXPANDED", "MAX_SELECTED"])
+def test_osv_limits_apply_before_materialization(tmp_path, monkeypatch, limit):
+    path = archive(tmp_path, record())
+    monkeypatch.setattr(ci, limit, 16)
+    with pytest.raises(ValueError):
+        ci.read_osv(path, {KEY})

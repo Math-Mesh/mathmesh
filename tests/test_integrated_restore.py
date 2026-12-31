@@ -150,3 +150,64 @@ def test_collaboration_and_historical_signatures_survive_restore(client, tmp_pat
         with pytest.raises(ValueError):
             scheduler.finalize(c, receipt, DIAGNOSTICS, INSTANT + 2)
         assert tuple(c.execute("SELECT count(*), sum(xp) FROM ledger").fetchone()) == (1, 100)
+
+
+def test_restore_incident_generations_after_key_rotation(tmp_path, monkeypatch):
+    import multiprocessing
+    import secrets
+    from recovery_reconcile import reconcile
+    from scripts.qualify_incident import stage
+
+    work = tmp_path / "exercise"
+    work.mkdir(mode=0o700)
+    expected = reference_schema(monkeypatch, work / "reference.db")
+    keys = {
+        label: "mmop_" + secrets.token_urlsafe(32)
+        for label in ("original", "replacement", "appeals")
+    }
+    keys["invite"] = secrets.token_urlsafe(32)
+    ctx = multiprocessing.get_context("spawn")
+    for restart in (False, True):
+        process = ctx.Process(target=stage, args=(work, keys, restart))
+        process.start()
+        process.join(30)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        assert process.exitcode == 0
+
+    receipts = {}
+    for name in ("earlier", "later"):
+        public = archive.keygen(work / (name + ".key"))
+        receipts[name] = archive.create(
+            work / (name + ".db"), work / (name + ".mmbak"), public, expected
+        )
+    for name, other in (("earlier", "later"), ("later", "earlier")):
+        source = work / (name + ".mmbak")
+        target = work / (name + "-restored.db")
+        key = work / (name + ".key")
+        with pytest.raises(ValueError, match="trusted receipt"):
+            archive.restore(source, target, key, expected, receipts[other])
+        assert not target.exists()
+        archive.restore(source, target, key, expected, receipts[name])
+        assert target.stat().st_mode & 0o077 == 0
+        result = reconcile(work / "later.db", target)
+        assert not result["resumption_authorized"]
+        flags = result["review_signals"]
+        if name == "later":
+            assert result["comparison"] == "equal" and not any(flags.values())
+        else:
+            assert result["comparison"] == "different"
+            for signal in (
+                "lost_message_holds",
+                "lost_retirements",
+                "lost_ranking_opt_outs",
+                "owner_credentials",
+                "agent_credentials",
+                "recovery_credentials",
+                "unsupported_enabled_workers",
+                "unsupported_worker_leases",
+                "missing_or_raised_dispatch_caps",
+            ):
+                assert flags[signal] == 1
+    assert not list(work.glob(".mathmesh-private-*"))

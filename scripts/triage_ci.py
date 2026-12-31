@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tarfile
 import traceback
@@ -25,13 +26,33 @@ def current(stamp, now, days):
     require(-timedelta(minutes=10) <= now - stamp <= timedelta(days=days))
 
 
+MAX_EXPANDED = 64 * 1024**3
+MAX_SELECTED = 64 * 1024**2
+
+
+def expanded_size(path):
+    """Inspect the XZ index before streaming the bulk feed on the Linux CI host."""
+    info = subprocess.run(
+        ["xz", "--robot", "--list", "--", str(path)], check=True, capture_output=True, timeout=10
+    ).stdout.splitlines()
+    totals = [line.split(b"\t") for line in info if line.startswith(b"totals\t")]
+    require(len(totals) == 1 and int(totals[0][3]) == path.stat().st_size)
+    expanded = int(totals[0][4])
+    print(f"OSV archive expanded bytes: {expanded}", flush=True)
+    require(0 < expanded <= MAX_EXPANDED)
+    return expanded
+
+
 def read_osv(path, wanted):
     """Read selected regular files in memory. Never unpack an archive into the runner."""
+    expanded = expanded_size(path)
+    selected = 0
     docs = {}
     candidates = 0
     with tarfile.open(path, "r:xz") as archive:
         for member in archive:
-            require(member.offset_data + member.size <= 8 * 1024**3)
+            require(0 <= member.size and member.offset_data + member.size <= expanded)
+            require(len(archive.members) <= 500_000)
             name = Path(member.name).name.upper()
             match = CVE.search(name)
             # Bulk exports can add a prefix or suffix to the filename. Bind the
@@ -43,6 +64,8 @@ def read_osv(path, wanted):
             if key not in wanted:
                 continue
             require(member.isfile() and 0 < member.size <= 16 * 1024**2 and key not in docs)
+            selected += member.size
+            require(selected <= MAX_SELECTED)
             with archive.extractfile(member) as stream:
                 doc = json.load(stream)
             require(doc["id"] == "UBUNTU-" + key)
@@ -174,4 +197,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import resource
+
+    # Set limits only in the disposable Linux job, never in the test runner.
+    resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
+    resource.setrlimit(resource.RLIMIT_CPU, (180, 185))
     main()

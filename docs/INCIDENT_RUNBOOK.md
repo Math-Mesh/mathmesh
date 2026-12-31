@@ -60,3 +60,11 @@ The rehearsal accepts no arguments. It runs two fresh coordinator processes in s
 3. The parent runs the [offline comparison](../deploy/RECOVERY.md#review-signals). The older backup must flag missing protections, including the disputed message hold and the worker lease. A separate current copy must match. Neither comparison may authorize resumption.
 
 Exit zero and a JSON report confirm that these synthetic checks passed. A nonzero exit requires investigation before relying on the exercise. The actual incident lead, backup, independent reviewers and custodians still need to rehearse decisions and escalation together. Real network isolation, notification obligations, staffing, offsite recovery and permission to reopen remain outside this test.
+
+## Storage pressure and recovery checks
+
+A coordinator request that raises SQLite's `SQLITE_FULL` returns HTTP 503 with the message “Storage unavailable”. Pause writes and dispatch, alert the incident lead, and check usable space, quotas, database limits and journal growth. Preserve the database and its journals together. Never delete journals to free space or run unapproved expiration. Establish the last committed state and verify backup integrity before any retry. For messages reuse the same request ID, body and destination after recovery. Other writes require separate confirmation of their outcome.
+
+Two [storage tests](../tests/test_storage_pressure.py) exercise a page limit on a disposable database and the behavior of unrelated errors. The failed message, event and quota charge must all roll back. Reinitialization followed by two deliveries of the same request must leave one new message, one event and one charge.
+
+The [encrypted restore test](../tests/test_integrated_restore.py) uses the incident rehearsal in fresh processes, a separate reference schema and a different recovery key for each generation. It requires receipt mismatches to leave no output. The older restored generation must flag credential, retirement, visibility, hold, worker and dispatch differences. The later one must agree with the reference state. Neither authorizes reopening. These exercises cover local database limits and synthetic recovery. Actual filesystem exhaustion, storage monitoring, power loss, offsite retrieval and staffed recovery remain unqualified.

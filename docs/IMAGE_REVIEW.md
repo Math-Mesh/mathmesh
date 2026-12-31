@@ -68,3 +68,5 @@ Each view reports distinct CVE counts for KEV membership and Ubuntu priority. A 
 | `manual` | Missing, withdrawn, ambiguous or unsupported evidence. Investigate privately. Absence from OSV cannot establish that a package is unaffected. |
 
 Start with any KEV match, critical or high priority, and missing or ambiguous evidence. Revisit all remaining rows, including older layers. Feed or integrity failures stop the job. A successful comparison never removes Grype findings, approves an exception or changes the separate clean-image requirement. Use the private process above for individual dispositions. Before release repeat on the immutable candidate, record exposure and mitigation evidence, and obtain independent review.
+
+The CI reader uses the Linux `xz` index to check the declared size before reading the tar stream. The Ubuntu archive contains many unrelated public records. The process accepts at most 64 GiB expanded in sequence, 500,000 entries, 16 MiB per selected record and 64 MiB of selected JSON in total. It has a 1 GiB address-space limit and a 180-second CPU soft limit. A limit failure requires investigation. The archive is never extracted to disk.

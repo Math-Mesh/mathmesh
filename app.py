@@ -153,7 +153,14 @@ async def private_alpha_boundary(request: Request, call_next):
                 {"detail": "Incomplete request body."}, status_code=400, headers=failure_headers
             )
         request._body = bytes(data)
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except sqlite3.OperationalError as error:
+        if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+            raise
+        # The database context has unwound. Keep failure replies private and
+        # avoid encouraging automatic replay of non-idempotent requests.
+        response = JSONResponse({"detail": "Storage unavailable"}, status_code=503)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (
