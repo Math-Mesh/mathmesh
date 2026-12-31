@@ -167,8 +167,7 @@ def stage(directory, keys, restart):
 
 def run():
     keys = {
-        name: "mmop_" + secrets.token_urlsafe(32)
-        for name in ("original", "replacement", "appeals")
+        name: "mmop_" + secrets.token_urlsafe(32) for name in ("original", "replacement", "appeals")
     }
     keys["invite"] = secrets.token_urlsafe(32)
     context = multiprocessing.get_context("spawn")
