@@ -195,7 +195,7 @@ def mapping(folder, names, now):
     return sources, indexes, {k: published[k] for k in sources}
 
 
-def triage(report, image, folder, now, job=None):
+def triage(report, image, folder, now, sample=None):
     meta = report["evidence"]
     require(meta["image"] == image)
     check_age(meta["database_built"])
@@ -221,10 +221,7 @@ def triage(report, image, folder, now, job=None):
         if classify(row, sources.get(row["package"]), doc) == "binary_fix_matches":
             wanted.update(linked_notices(doc))
     notices = read_osv(path, wanted, notices=True) if wanted else {}
-    runtime = None
-    if job is not None:
-        print("Checking runtime package observations", flush=True)
-        runtime = (runtime_packages.observe(image, job), published)
+    runtime = (sample, published) if sample is not None else None
     views = {}
     for scope in audit.SCOPES:
         view = [r for s, r in rows if s == scope]
@@ -242,19 +239,28 @@ def triage(report, image, folder, now, job=None):
     }
 
 
-def main():
+def main(*, limit_inputs=False):
     try:
         folder = Path(sys.argv[1])
-        report = json.loads((folder / "scan.json").read_bytes())
         require(len(sys.argv) in (3, 4))
-        job = sys.argv[3] if len(sys.argv) == 4 else None
-        result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc), job)
+        sample = None
+        if len(sys.argv) == 4:
+            print("Checking runtime package observations", flush=True)
+            sample = runtime_packages.observe(sys.argv[2], sys.argv[3])
+        if limit_inputs:
+            import resource
+
+            # Bound the offline reader separately from the Docker CLI.
+            resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
+            resource.setrlimit(resource.RLIMIT_CPU, (180, 185))
+        report = json.loads((folder / "scan.json").read_bytes())
+        result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc), sample)
     except Exception as error:
         # Raw input errors may include package details. Keep CI output aggregate-only.
         lines = [
             line
             for frame, line in traceback.walk_tb(error.__traceback__)
-            if frame.f_code.co_filename == __file__
+            if frame.f_code.co_filename in (__file__, runtime_packages.__file__)
         ]
         kind = type(error).__name__
         raise SystemExit(
@@ -264,9 +270,4 @@ def main():
 
 
 if __name__ == "__main__":
-    import resource
-
-    # Set limits only in the disposable Linux job, never in the test runner.
-    resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
-    resource.setrlimit(resource.RLIMIT_CPU, (180, 185))
-    main()
+    main(limit_inputs=True)

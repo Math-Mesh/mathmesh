@@ -37,9 +37,13 @@ LIMITS = (
 
 
 def docker(*args):
-    return subprocess.run(
-        ["docker", *args], capture_output=True, text=True, timeout=120, check=True
-    )
+    try:
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, timeout=120, check=True
+        )
+    except subprocess.CalledProcessError as error:
+        print(f"Docker {args[0]} returned {error.returncode}", flush=True)
+        raise
 
 
 def isolated(image, script):
@@ -106,12 +110,16 @@ def observe(image, job):
             observed.update(matches)
             mapped += 1
     require(observed and ("libc6", versions["libc6"]) in observed)
-    return versions, observed, {
-        "sample": "coordinator_after_restart" if job == "container" else "lean_mathlib_import",
-        "observed_paths": len(paths),
-        "paths_without_unique_owner": len(paths) - mapped,
-        "observed_deb_packages": len(observed),
-    }
+    return (
+        versions,
+        observed,
+        {
+            "sample": "coordinator_after_restart" if job == "container" else "lean_mathlib_import",
+            "observed_paths": len(paths),
+            "paths_without_unique_owner": len(paths) - mapped,
+            "observed_deb_packages": len(observed),
+        },
+    )
 
 
 @lru_cache(maxsize=2048)

@@ -32,6 +32,18 @@ jobs:
           "$RUNNER_TEMP/mcp-reference/bin/pip" install --require-hashes -r requirements-conformance.txt
           "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_mcp_client.py --agent-python "$(command -v python)"
           "$RUNNER_TEMP/mcp-reference/bin/python" scripts/qualify_agent_pilot.py --agent-python "$(command -v python)"
+      - name: Browser qualification on disposable loopback data
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CHROMIUM_BINARY="$(command -v google-chrome)"
+          test -x "$CHROMIUM_BINARY"
+          browser_dir="$(mktemp -d "$RUNNER_TEMP/mathmesh-browser.XXXXXXXX")"
+          trap 'rm -rf -- "$browser_dir"' EXIT
+          cp ci/browser/package*.json "$browser_dir/"
+          npm ci --prefix "$browser_dir" --omit=optional --ignore-scripts --no-audit --no-fund
+          export NODE_PATH="$browser_dir/node_modules"
+          python -I scripts/qualify_browser.py chromium
       - run: python scripts/qualify_tls.py
       - run: python scripts/qualify_concurrency.py
       - run: python scripts/qualify_faults.py
