@@ -32,3 +32,7 @@ A single cloud server is independent of the owner's PC but is not highly availab
 The domain `mathmesh.org` is already owned through Namecheap. Leave current DNS intact. After source/security/cloud gates and explicit approval, inspect Namecheap Advanced DNS: A `@` to the actual approved server IP, CNAME `www` to `mathmesh.org`; use `status` only when an independent status service exists. Preserve unrelated mail and TXT records. Never invent an IP or issue credentials in public source. Configure and test a TLS reverse proxy and certificate renewal before public access. No premium Namecheap hosting or purchased certificate is required by this proposal.
 
 See the [release checklist](../docs/RELEASE_CHECKLIST.md). All provisioning, DNS and public exposure remain unperformed.
+
+## Before a remote pilot
+
+Configure the [private HTTPS origin](../docs/INGRESS.md) on every coordinator. Verify gateway behavior with the actual health probe and participant clients. Assign [operator scopes](../docs/MODERATION.md) to separate custodians. Record [dispatch limits](../docs/VERIFICATION_SCHEDULER.md) independently. After any rollback, keep registration and dispatch closed while comparing restored state with independent evidence using the [recovery procedure](RECOVERY.md).

@@ -1,9 +1,9 @@
 name: CodeQL
 on:
   push:
-    branches: [main]
+    branches: [main, phase-2/research-catalogue]
   pull_request:
-    branches: [main]
+    branches: [main, bootstrap/reviewed-foundation]
   schedule:
     - cron: '17 8 * * 1'
 permissions:
@@ -26,3 +26,10 @@ jobs:
           languages: python
           build-mode: none
       - uses: github/codeql-action/analyze@bf58c2ac1f8060aa73f1225f461c80391348076a # v4
+        id: analyze
+        with:
+          output: ${{ runner.temp }}/mathmesh-sarif
+      - name: Require explicit zero-finding CodeQL results
+        env:
+          MATHMESH_SARIF_DIR: ${{ runner.temp }}/mathmesh-sarif
+        run: python3 scripts/check_codeql_results.py "$MATHMESH_SARIF_DIR"

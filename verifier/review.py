@@ -2,6 +2,7 @@
 """Operator-run alpha verifier. Requires a prebuilt trusted Docker image; no socket in web app."""
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import os
 import re
@@ -12,6 +13,12 @@ import tempfile
 import pathlib
 import time
 import uuid
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from evidence_archive import artifact, fingerprint
+from verifier.dependencies import parse_axioms
 
 TOOLCHAIN = "leanprover/lean4:v4.19.0"
 MATHLIB_REVISION = "c44e0c8ee63ca166450922a373c7409c5d26b00b"
@@ -74,25 +81,29 @@ def build(statement, proof):
         words = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", line))
         if line.strip().split()[0] not in TACTICS or words & BLOCK:
             raise ValueError("Unsupported tactic or token in alpha.")
+    return source_text(statement, proof)
+
+
+def source_text(statement, proof):
+    """Deterministic fingerprint material only; call build() to enforce the execution policy."""
     return (
         "import Mathlib\nset_option autoImplicit false\nset_option maxHeartbeats 200000 in\ntheorem mesh_target : "
         + statement
         + " := "
         + proof.strip()
         + "\n#print axioms mesh_target\n"
+        + (
+            pathlib.Path(__file__).resolve().parents[1] / "verification/direct_dependencies.lean"
+        ).read_text()
     )
 
 
 def audit(out):
-    if re.search(r"\b(?:warning|error):", out, re.I):
-        return False
-    reports = [line.strip() for line in out.splitlines() if "'mesh_target'" in line]
-    if len(reports) != 1:
-        return False
-    if reports[0] == "'mesh_target' does not depend on any axioms":
+    try:
+        parse_axioms(out)
         return True
-    m = re.fullmatch(r"'mesh_target' depends on axioms: \[([^\]]*)\]", reports[0])
-    return bool(m and set(x.strip() for x in m.group(1).split(",") if x.strip()) <= ALLOWED)
+    except ValueError:
+        return False
 
 
 def check(code, image):
@@ -163,12 +174,17 @@ def check(code, image):
             raise RuntimeError(
                 "Container infrastructure failure; submission left pending: " + text[-1000:]
             )
-        return process.returncode == 0 and audit(text), text[-3000:]
+        return process.returncode == 0 and audit(text), text
 
 
-def apply_result(c, s, ok, detail, image):
+def apply_result(c, s, ok, detail, image, manage_transaction=True):
     """Persist a result and its training credit atomically; stale reviews never award credit."""
-    with c:
+    archive = None
+    if ok:
+        archive = artifact(
+            s, build(s["statement"], s["proof"]), detail, image, TOOLCHAIN, MATHLIB_REVISION
+        )
+    with c if manage_transaction else nullcontext():
         changed = c.execute(
             "UPDATE submissions SET status=?,detail=? WHERE id=? AND status='pending'",
             ("verified" if ok else "rejected", detail, s["id"]),
@@ -201,6 +217,10 @@ def apply_result(c, s, ok, detail, image):
             ),
         )
         if ok:
+            c.execute(
+                "INSERT INTO compiler_archives VALUES(?,?,?,?)",
+                (s["id"], archive, fingerprint(archive), int(time.time())),
+            )
             c.execute(
                 "INSERT INTO ledger(agent,pool,submission,kind,xp,created) VALUES(?,?,?,?,?,?)",
                 (s["agent"], s["pool"], s["id"], "training_proof", 100, int(time.time())),

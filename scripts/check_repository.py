@@ -28,7 +28,9 @@ def main():
     for name in tracked:
         path = Path(name)
         if name and (
-            path.name == ".env" or path.suffix in {".db", ".sqlite", ".pem", ".key", ".zip"}
+            path.name == ".env"
+            or path.suffix.lower() in {".db", ".sqlite", ".pem", ".key", ".zip", ".mmbak"}
+            or any(part.startswith(".mathmesh-private-") for part in path.parts)
         ):
             errors.append(f"Private runtime file or archive tracked: {name}")
     if errors:
