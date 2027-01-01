@@ -15,6 +15,7 @@ import traceback
 from scripts import review_advisories as audit
 from scripts.scan_image import check_age
 from scripts.advisory_priority import band
+from scripts import runtime_packages
 
 ECOSYSTEM = "Ubuntu:24.04:LTS"
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
@@ -137,10 +138,11 @@ def corroborated(row, source, doc, notices):
     return False
 
 
-def summarize(rows, sources, docs, kev, notices=None):
+def summarize(rows, sources, docs, kev, notices=None, *, runtime=None):
     ids = {row["id"] for row in rows}
     counts = Counter()
     confirmed = 0
+    pending = []
     open_ids = set()
     for row in rows:
         source = sources.get(row["package"])
@@ -150,6 +152,7 @@ def summarize(rows, sources, docs, kev, notices=None):
         if status == "binary_fix_matches" and corroborated(row, source, doc, notices or {}):
             confirmed += 1
         else:
+            pending.append(row)
             open_ids.add(row["id"])
     bands = {key: band(docs.get(key, {})) for key in ids}
     priority = Counter()
@@ -160,7 +163,7 @@ def summarize(rows, sources, docs, kev, notices=None):
         label = ratings[0] if len(ratings) == 1 and ratings[0] in PRIORITIES else "unknown"
         priority[label] += 1
     require(sum(counts[k] for k in STATES) == len(rows))
-    return {
+    result = {
         "matches": len(rows),
         "distinct_ids": len(ids),
         "kev_ids": len(ids & kev),
@@ -171,22 +174,28 @@ def summarize(rows, sources, docs, kev, notices=None):
         "notice_corroborated_matches": confirmed,
         "package_matches": {k: counts[k] for k in STATES},
     }
+    if runtime is not None:
+        result["runtime"] = runtime_packages.prioritize(pending, *runtime, bands)
+    return result
 
 
 def mapping(folder, names, now):
     candidates = defaultdict(set)
     indexes = {}
+    published = defaultdict(set)
     for pocket in audit.POCKETS:
         text, metadata = audit.signed_index(folder, pocket)
         if pocket != "noble":
             current(parsedate_to_datetime(metadata["date"]), now, 7)
         indexes[pocket] = metadata["release_sha256"]
-        for name, source, _ in audit.packages(text, names):
+        for name, source, version in audit.packages(text, names):
+            published[name].add(version)
             candidates[name].add(source)
-    return {k: next(iter(v)) for k, v in candidates.items() if len(v) == 1}, indexes
+    sources = {k: next(iter(v)) for k, v in candidates.items() if len(v) == 1}
+    return sources, indexes, {k: published[k] for k in sources}
 
 
-def triage(report, image, folder, now):
+def triage(report, image, folder, now, job=None):
     meta = report["evidence"]
     require(meta["image"] == image)
     check_age(meta["database_built"])
@@ -200,7 +209,7 @@ def triage(report, image, folder, now):
     stamp = datetime.fromisoformat(catalog["dateReleased"].replace("Z", "+00:00"))
     current(stamp, now, 30)
     print("Checking signed Ubuntu package indexes", flush=True)
-    sources, indexes = mapping(folder, {r["package"] for _, r in rows}, now)
+    sources, indexes, published = mapping(folder, {r["package"] for _, r in rows}, now)
     print("Comparing Canonical OSV records", flush=True)
     path = folder / "osv.tar.xz"
     with path.open("rb") as stream:
@@ -212,10 +221,15 @@ def triage(report, image, folder, now):
         if classify(row, sources.get(row["package"]), doc) == "binary_fix_matches":
             wanted.update(linked_notices(doc))
     notices = read_osv(path, wanted, notices=True) if wanted else {}
+    runtime = None
+    if job is not None:
+        print("Checking runtime package observations", flush=True)
+        runtime = (runtime_packages.observe(image, job), published)
     views = {}
     for scope in audit.SCOPES:
         view = [r for s, r in rows if s == scope]
-        views[scope] = summarize(view, sources, docs, kev, notices)
+        observation = runtime if scope == "squashed" else None
+        views[scope] = summarize(view, sources, docs, kev, notices, runtime=observation)
         views[scope]["inventory_sha256"] = meta["scopes"][scope]["inventory_sha256"]
     return {
         "image": image,
@@ -232,7 +246,9 @@ def main():
     try:
         folder = Path(sys.argv[1])
         report = json.loads((folder / "scan.json").read_bytes())
-        result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc))
+        require(len(sys.argv) in (3, 4))
+        job = sys.argv[3] if len(sys.argv) == 4 else None
+        result = triage(report, sys.argv[2], folder, datetime.now(timezone.utc), job)
     except Exception as error:
         # Raw input errors may include package details. Keep CI output aggregate-only.
         lines = [

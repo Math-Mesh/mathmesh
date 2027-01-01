@@ -28,4 +28,4 @@ for suite in noble noble-updates noble-security; do
   fetch_bulk "$prefix/by-hash/SHA256/$hash" "$folder/$suite.xz" || \
     fetch_bulk "$prefix/Packages.xz" "$folder/$suite.xz"
 done
-python3 -m scripts.triage_ci "$folder" "$1"
+python3 -m scripts.triage_ci "$folder" "$1" "${GITHUB_JOB:?}"
